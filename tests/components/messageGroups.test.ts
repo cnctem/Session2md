@@ -23,9 +23,7 @@ describe("message groups", () => {
       content: "answer",
       sourceMessageIndexes: [0, 1],
     });
-    expect(getMessageGroupCopyText(groups[0])).toBe(
-      "thinking\n\n---\n\nanswer",
-    );
+    expect(getMessageGroupCopyText(groups[0])).toBe("answer");
   });
 
   it("pairs tool calls and results by call id", () => {

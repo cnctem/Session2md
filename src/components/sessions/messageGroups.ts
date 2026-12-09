@@ -189,10 +189,7 @@ export const getMessageGroupCopyText = (group: SessionMessageGroup) => {
       .filter(Boolean)
       .join("\n\n---\n\n");
   }
-  if (group.role.toLowerCase() !== "assistant") {
-    return group.content;
-  }
-  return [group.reasoning, group.content].filter(Boolean).join("\n\n---\n\n");
+  return group.content;
 };
 
 const parseToolArguments = (value?: string): unknown => {
