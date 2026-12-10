@@ -79,5 +79,8 @@ cargo test --manifest-path src-tauri/Cargo.toml
 ```
 
 Run `pnpm tauri dev` for UI flows that depend on native dialogs or local session
-discovery. Preserve unrelated worktree changes and report any skipped or failed
-checks in the handoff.
+discovery. To drive the renderer from a browser instead, run `pnpm dev:bridge`
+(headless Rust process plus the loopback dev bridge) with `pnpm dev:web` (Vite in
+`--mode bridge`, which installs `src/dev/bridge.ts`); `pnpm dev:renderer` alone
+has no IPC and therefore no data. Preserve unrelated worktree changes and report
+any skipped or failed checks in the handoff.

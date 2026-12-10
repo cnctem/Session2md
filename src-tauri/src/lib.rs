@@ -7,6 +7,8 @@ mod codex_state_db;
 mod commands;
 mod config;
 mod copilot_config;
+#[cfg(feature = "dev-bridge")]
+mod dev_bridge;
 mod dsh_config;
 mod error;
 mod gemini_config;
@@ -34,7 +36,21 @@ mod workbuddy_config;
 mod zcode_config;
 
 pub fn run() {
+    #[allow(unused_mut)]
+    let mut context = tauri::generate_context!();
+
+    // Browser mode: the renderer talks to the dev bridge over localhost, so the
+    // app runs without any window at all. Release builds keep the config window.
+    #[cfg(feature = "dev-bridge")]
+    context.config_mut().app.windows.clear();
+
     tauri::Builder::default()
+        .setup(|app| {
+            #[cfg(feature = "dev-bridge")]
+            dev_bridge::start(app.handle().clone());
+            let _ = app;
+            Ok(())
+        })
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
@@ -66,6 +82,6 @@ pub fn run() {
                 let _ = webview.window().show();
             }
         })
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("error while running Session2md");
 }

@@ -70,6 +70,27 @@ pnpm install
 pnpm dev
 ```
 
+### 在浏览器里调前端
+
+需要浏览器开发者工具时，可以把渲染进程放进普通浏览器：Rust 进程不带窗口，通过本地
+回环 HTTP/SSE 转发 `invoke`、事件和 `Channel`。
+
+```bash
+# 终端 1：后端（无窗口，监听 127.0.0.1:32123）
+pnpm dev:bridge
+
+# 终端 2：前端（Vite，浏览器打开 http://localhost:3000）
+pnpm dev:web
+```
+
+- `pnpm dev:web` 等价于 `vite --mode bridge`，会加载浏览器 IPC 垫片
+  （`src/dev/bridge.ts`），把 `invoke`/`listen`/`Channel` 转到 `pnpm dev:bridge`。
+  普通 `pnpm dev:renderer` 不加载垫片，页面拿不到数据，只能看静态样式。
+- 端口可用 `SESSION2MD_BRIDGE_PORT`（后端）和 `VITE_TAURI_BRIDGE_URL`（前端）覆盖。
+- 桥只在 `dev-bridge` feature 下编译、只绑定 `127.0.0.1`，发布包不含它；但它能读本地
+  会话数据，别在共享机器上长期开着。
+- 原生对话框（导出 Markdown、选目录）仍会弹在后端所在的机器上。
+
 提交修改前运行相关检查：
 
 ```bash

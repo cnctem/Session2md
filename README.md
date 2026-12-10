@@ -70,6 +70,30 @@ pnpm install
 pnpm dev
 ```
 
+### Renderer in a browser
+
+To use browser DevTools, run the renderer in a regular browser against a headless
+Rust process that forwards `invoke`, events, and `Channel` over loopback HTTP/SSE.
+
+```bash
+# Terminal 1: backend (no window, listens on 127.0.0.1:32123)
+pnpm dev:bridge
+
+# Terminal 2: renderer (open http://localhost:3000)
+pnpm dev:web
+```
+
+- `pnpm dev:web` is `vite --mode bridge`; it loads the browser IPC shim
+  (`src/dev/bridge.ts`) that routes `invoke`/`listen`/`Channel` to
+  `pnpm dev:bridge`. Plain `pnpm dev:renderer` has no shim and therefore no data.
+- Override the ports with `SESSION2MD_BRIDGE_PORT` (backend) and
+  `VITE_TAURI_BRIDGE_URL` (renderer).
+- The bridge is compiled only under the `dev-bridge` feature, binds `127.0.0.1`
+  only, and is not part of release builds. It can still read local session data,
+  so do not leave it running on a shared machine.
+- Native dialogs (Markdown export, directory pickers) still appear on the
+  backend machine.
+
 Run the relevant checks before submitting changes:
 
 ```bash

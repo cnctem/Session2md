@@ -3,8 +3,13 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import { codeInspectorPlugin } from "code-inspector-plugin";
 
-export default defineConfig(({ command }) => ({
+export default defineConfig(({ command, mode }) => ({
   root: "src",
+  define: {
+    // `pnpm dev:web` runs `vite --mode bridge`: the renderer then talks to the
+    // Rust dev bridge over localhost instead of Tauri IPC.
+    __TAURI_BRIDGE__: JSON.stringify(command === "serve" && mode === "bridge"),
+  },
   plugins: [
     command === "serve" &&
       codeInspectorPlugin({
@@ -29,4 +34,3 @@ export default defineConfig(({ command }) => ({
   clearScreen: false,
   envPrefix: ["VITE_", "TAURI_"],
 }));
-
