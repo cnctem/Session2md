@@ -581,7 +581,10 @@ export function Session2mdSettingsPage({
                             )
                           }
                         />
-                        <span aria-hidden="true">
+                        <span
+                          aria-hidden="true"
+                          className="flex shrink-0 items-center"
+                        >
                           <SessionProviderIcon
                             providerId={providerId}
                             size={16}
