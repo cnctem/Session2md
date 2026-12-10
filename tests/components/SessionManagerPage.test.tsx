@@ -50,6 +50,14 @@ const CODEX_SESSION: SessionMeta = {
   sourcePath: "/tmp/project/session-2.jsonl",
 };
 
+const OTHER_PROJECT_SESSION: SessionMeta = {
+  ...SESSION,
+  sessionId: "session-3",
+  title: "Other project session",
+  projectDir: "/Users/me/other",
+  sourcePath: "/tmp/other/session-3.jsonl",
+};
+
 const settingsSnapshot = (hiddenProviders: SessionProviderId[]) => ({
   directoryOverrides: {},
   hiddenProviders,
@@ -95,6 +103,15 @@ const renderPage = () => {
   );
 };
 
+/** 用顶栏的分组方式下拉切到「按项目」/「按时间」。 */
+const switchGroupMode = async (
+  user: ReturnType<typeof userEvent.setup>,
+  label: string,
+) => {
+  await user.click(screen.getByRole("combobox", { name: "会话分组" }));
+  await user.click(await screen.findByRole("option", { name: label }));
+};
+
 describe("SessionManagerPage", () => {
   beforeAll(async () => {
     if (!i18n.isInitialized) {
@@ -111,6 +128,7 @@ describe("SessionManagerPage", () => {
   });
 
   beforeEach(() => {
+    window.localStorage.clear();
     vi.spyOn(sessionsApi, "list").mockResolvedValue([SESSION]);
     vi.spyOn(session2mdSettingsApi, "get").mockResolvedValue(
       settingsSnapshot([]),
@@ -172,6 +190,63 @@ describe("SessionManagerPage", () => {
     await waitFor(() =>
       expect(screen.queryByText("Runtime contract")).not.toBeInTheDocument(),
     );
+  });
+
+  it("collapses project groups by default and expands them on click", async () => {
+    vi.spyOn(sessionsApi, "list").mockResolvedValue([
+      SESSION,
+      OTHER_PROJECT_SESSION,
+    ]);
+    const user = userEvent.setup();
+    renderPage();
+
+    await screen.findByText("Runtime contract");
+    await switchGroupMode(user, "按项目");
+
+    const header = screen.getByRole("button", { name: /^project/ });
+    expect(header).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText("Runtime contract")).not.toBeInTheDocument();
+    expect(screen.queryByText("Other project session")).not.toBeInTheDocument();
+
+    await user.click(header);
+    expect(header).toHaveAttribute("aria-expanded", "true");
+    expect(await screen.findByText("Runtime contract")).toBeInTheDocument();
+    expect(screen.queryByText("Other project session")).not.toBeInTheDocument();
+
+    await user.click(header);
+    await waitFor(() =>
+      expect(screen.queryByText("Runtime contract")).not.toBeInTheDocument(),
+    );
+  });
+
+  it("expands matching project groups while searching", async () => {
+    const user = userEvent.setup();
+    renderPage();
+
+    await screen.findByText("Runtime contract");
+    await switchGroupMode(user, "按项目");
+    expect(screen.queryByText("Runtime contract")).not.toBeInTheDocument();
+
+    const search = screen.getByRole("textbox", { name: "搜索会话" });
+    await user.type(search, "Runtime");
+    expect(await screen.findByText("Runtime contract")).toBeInTheDocument();
+
+    await user.clear(search);
+    await waitFor(() =>
+      expect(screen.queryByText("Runtime contract")).not.toBeInTheDocument(),
+    );
+  });
+
+  it("reveals the selected session's project when switching grouping", async () => {
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(await screen.findByText("Runtime contract"));
+    await switchGroupMode(user, "按项目");
+
+    const header = screen.getByRole("button", { name: /^project/ });
+    expect(header).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getAllByText("Runtime contract").length).toBeGreaterThan(0);
   });
 
   it("lists every visible agent with its icon in the source filter", async () => {

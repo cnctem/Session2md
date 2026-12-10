@@ -11,6 +11,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { listen } from "@tauri-apps/api/event";
 import {
   CheckSquare,
+  ChevronRight,
   FolderOpen,
   RefreshCw,
   Search,
@@ -21,6 +22,11 @@ import {
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible";
 import {
   Dialog,
   DialogContent,
@@ -69,6 +75,7 @@ import {
   getProviderLabel,
   groupSessionsByProject,
   groupSessionsByTime,
+  shortenHomePath,
 } from "./utils";
 
 const SESSION_QUERY_KEY = ["sessions"] as const;
@@ -144,6 +151,10 @@ export function SessionManagerPage({
   const [searchingContent, setSearchingContent] = useState(false);
   const [providerFilter, setProviderFilter] = useState<string>("all");
   const [groupMode, setGroupMode] = useState<GroupMode>(readGroupMode);
+  // 「按项目」折叠状态：默认全部收起，展开的项目只记在本次运行里。
+  const [expandedProjectGroups, setExpandedProjectGroups] = useState<
+    Set<string>
+  >(() => new Set());
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [selectionMode, setSelectionMode] = useState(false);
   const [checkedKeys, setCheckedKeys] = useState<Set<string>>(() => new Set());
@@ -299,6 +310,7 @@ export function SessionManagerPage({
         label: t(`sessionManager.timeBucket.${group.bucket}`, {
           defaultValue: group.bucket,
         }),
+        path: null,
         sessions: group.sessions,
       }));
     }
@@ -309,9 +321,38 @@ export function SessionManagerPage({
     ).map((group) => ({
       key: group.key,
       label: group.label,
+      path: group.projectDir,
       sessions: group.sessions,
     }));
   }, [groupMode, t, visibleSessions]);
+
+  // 搜索时把命中的项目展开，否则结果都藏在收起的分组里。
+  const searching = deferredQuery.trim().length > 0;
+
+  // 切到「按项目」时展开当前选中会话所在的项目；之后允许手动收起。
+  useEffect(() => {
+    if (groupMode !== "project" || !selectedKey) return;
+    const group = groups.find((entry) =>
+      entry.sessions.some((session) => sessionKey(session) === selectedKey),
+    );
+    if (!group) return;
+    setExpandedProjectGroups((current) => {
+      if (current.has(group.key)) return current;
+      const next = new Set(current);
+      next.add(group.key);
+      return next;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [groupMode]);
+
+  const toggleProjectGroup = useCallback((key: string, open: boolean) => {
+    setExpandedProjectGroups((current) => {
+      const next = new Set(current);
+      if (open) next.add(key);
+      else next.delete(key);
+      return next;
+    });
+  }, []);
 
   const toggleChecked = useCallback((key: string) => {
     setCheckedKeys((current) => {
@@ -601,45 +642,95 @@ export function SessionManagerPage({
               {t("sessionManager.empty", { defaultValue: "没有匹配的会话" })}
             </p>
           ) : (
-            groups.map((group) => (
-              <section key={group.key} className="mb-3">
-                <h2 className="px-2 pb-1 text-badge font-medium text-fg-3">
-                  {group.label}
-                  <span className="ms-1.5 text-fg-3/70">
-                    {group.sessions.length}
-                  </span>
-                </h2>
-                <div className="flex flex-col gap-0.5">
-                  {group.sessions.map((session) => {
-                    const key = sessionKey(session);
-                    const hit =
-                      contentHits[
-                        `${session.providerId}:${session.sourcePath ?? ""}`
-                      ];
-                    return (
-                      <div key={key} className="flex flex-col">
-                        <SessionItem
-                          session={session}
-                          active={key === selectedKey}
-                          selectionMode={selectionMode}
-                          checked={checkedKeys.has(key)}
-                          onSelect={() => setSelectedKey(key)}
-                          onToggleChecked={() => toggleChecked(key)}
+            groups.map((group) => {
+              const rows = group.sessions.map((session) => {
+                const key = sessionKey(session);
+                const hit =
+                  contentHits[
+                    `${session.providerId}:${session.sourcePath ?? ""}`
+                  ];
+                return (
+                  <div key={key} className="flex flex-col">
+                    <SessionItem
+                      session={session}
+                      active={key === selectedKey}
+                      selectionMode={selectionMode}
+                      checked={checkedKeys.has(key)}
+                      onSelect={() => setSelectedKey(key)}
+                      onToggleChecked={() => toggleChecked(key)}
+                    />
+                    {hit && searchMode === "content" && (
+                      <p className="px-3 pb-1 text-badge text-fg-3">
+                        {t("sessionManager.matchCount", {
+                          defaultValue: "{{count}} 处命中",
+                          count: hit.matchCount,
+                        })}
+                      </p>
+                    )}
+                  </div>
+                );
+              });
+
+              if (groupMode === "time") {
+                return (
+                  <section key={group.key} className="mb-3">
+                    <h2 className="px-2 pb-1 text-badge font-medium text-fg-3">
+                      {group.label}
+                      <span className="ms-1.5 text-fg-3/70">
+                        {group.sessions.length}
+                      </span>
+                    </h2>
+                    <div className="flex flex-col gap-0.5">{rows}</div>
+                  </section>
+                );
+              }
+
+              const open = searching || expandedProjectGroups.has(group.key);
+              return (
+                <section key={group.key} className="mb-0.5">
+                  <Collapsible
+                    open={open}
+                    onOpenChange={(next) => toggleProjectGroup(group.key, next)}
+                  >
+                    <CollapsibleTrigger asChild>
+                      <button
+                        type="button"
+                        className="flex w-full items-center gap-1.5 rounded-control px-2 py-1.5 text-start transition-colors hover:bg-subtle focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                      >
+                        <ChevronRight
+                          aria-hidden="true"
+                          className={cn(
+                            "h-3 w-3 shrink-0 text-fg-3 transition-transform",
+                            open && "rotate-90",
+                          )}
                         />
-                        {hit && searchMode === "content" && (
-                          <p className="px-3 pb-1 text-badge text-fg-3">
-                            {t("sessionManager.matchCount", {
-                              defaultValue: "{{count}} 处命中",
-                              count: hit.matchCount,
-                            })}
-                          </p>
-                        )}
+                        <span className="flex min-w-0 flex-1 items-baseline gap-1.5 overflow-hidden">
+                          <span className="whitespace-nowrap text-body font-medium text-fg-1">
+                            {group.label}
+                          </span>
+                          {group.path && (
+                            <span
+                              className="min-w-0 truncate text-badge text-fg-3"
+                              title={group.path}
+                            >
+                              {shortenHomePath(group.path)}
+                            </span>
+                          )}
+                        </span>
+                        <span className="shrink-0 text-badge text-fg-3">
+                          {group.sessions.length}
+                        </span>
+                      </button>
+                    </CollapsibleTrigger>
+                    <CollapsibleContent>
+                      <div className="flex flex-col gap-0.5 pb-1 pt-0.5">
+                        {rows}
                       </div>
-                    );
-                  })}
-                </div>
-              </section>
-            ))
+                    </CollapsibleContent>
+                  </Collapsible>
+                </section>
+              );
+            })
           )}
         </div>
 
