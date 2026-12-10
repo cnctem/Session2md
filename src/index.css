@@ -310,11 +310,12 @@ input[type="password"]::-ms-clear {
     --text-1: #18181b;
     --text-2: #52525b;
     --text-3: #65656e;
-    --action-bg: #f97316;
+    /* 关键色：沿用对齐上游前的主色蓝（hsl(210 100% 56%)，与 --primary 一致） */
+    --action-bg: #1f8fff;
     --action-fg: #ffffff;
-    --action-hover: #ea620a;
-    --action-text: #c2410c;
-    --action-soft: #fff1e6;
+    --action-hover: #007af5;
+    --action-text: #1f8fff;
+    --action-soft: #e6f2ff;
     --inverse-bg: #18181b;
     --inverse-fg: #ffffff;
     --inverse-hover: #2e2e33;
@@ -371,11 +372,12 @@ input[type="password"]::-ms-clear {
     --text-1: #e4e4e7;
     --text-2: #ababb3;
     --text-3: #9a9aa2;
-    --action-bg: #ea580c;
+    /* 关键色：深色模式沿用旧版 primary（hsl(210 100% 54%)） */
+    --action-bg: #148aff;
     --action-fg: #ffffff;
-    --action-hover: #f06d1f;
-    --action-text: #fb923c;
-    --action-soft: rgba(249, 115, 21, 0.12);
+    --action-hover: #3d9dff;
+    --action-text: #148aff;
+    --action-soft: rgba(20, 138, 255, 0.16);
     --inverse-bg: #f4f4f5;
     --inverse-fg: #18181b;
     --inverse-hover: #e4e4e7;
