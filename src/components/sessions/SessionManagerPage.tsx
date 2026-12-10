@@ -53,6 +53,7 @@ import { useSession2mdSettingsQuery } from "@/lib/query/session2mdSettings";
 import { sessionsApi } from "@/lib/api";
 import { useSessionTranscript } from "@/lib/query/sessions";
 import { copyText } from "@/lib/clipboard";
+import { useCompactLayout } from "@/hooks/useCompactLayout";
 import { cn } from "@/lib/utils";
 import type { SessionContentHit, SessionMessage, SessionMeta } from "@/types";
 
@@ -151,6 +152,7 @@ export function SessionManagerPage({
   const [searchingContent, setSearchingContent] = useState(false);
   const [providerFilter, setProviderFilter] = useState<string>("all");
   const [groupMode, setGroupMode] = useState<GroupMode>(readGroupMode);
+  const compact = useCompactLayout();
   // 「按项目」折叠状态：默认全部收起，展开的项目只记在本次运行里。
   const [expandedProjectGroups, setExpandedProjectGroups] = useState<
     Set<string>
@@ -302,6 +304,8 @@ export function SessionManagerPage({
       })),
     [shownProviderIds, t],
   );
+  const selectedProviderLabel =
+    providerOptions.find((option) => option.id === providerFilter)?.label ?? "";
 
   const groups = useMemo(() => {
     if (groupMode === "time") {
@@ -469,7 +473,12 @@ export function SessionManagerPage({
 
   return (
     <div className="flex h-full min-h-0">
-      <aside className="flex w-[360px] shrink-0 flex-col border-e border-border">
+      <aside
+        className={cn(
+          "flex shrink-0 flex-col border-e border-border",
+          compact ? "w-[240px]" : "w-[288px]",
+        )}
+      >
         <div className="flex shrink-0 flex-col gap-2 border-b border-border p-3">
           <div className="flex items-center gap-2">
             <div className="relative min-w-0 flex-1">
@@ -529,17 +538,31 @@ export function SessionManagerPage({
           <div className="flex items-center gap-2">
             <Select value={providerFilter} onValueChange={setProviderFilter}>
               <SelectTrigger
-                className="h-8 flex-1 text-caption"
+                className="h-8 min-w-0 flex-1 overflow-hidden text-caption"
                 aria-label={t("sessionManager.providerFilterTooltip", {
                   defaultValue: "按来源筛选",
                 })}
+                title={selectedProviderLabel}
               >
-                <SelectValue />
+                <span className="flex min-w-0 items-center gap-2">
+                  <span
+                    aria-hidden="true"
+                    className="flex shrink-0 items-center"
+                  >
+                    <SessionProviderIcon
+                      providerId={providerFilter}
+                      size={14}
+                    />
+                  </span>
+                  <span className="truncate max-lg:hidden">
+                    {selectedProviderLabel}
+                  </span>
+                </span>
               </SelectTrigger>
               <SelectContent>
                 {providerOptions.map((option) => (
                   <SelectItem key={option.id} value={option.id}>
-                    <span className="flex items-center gap-2">
+                    <span className="flex min-w-0 items-center gap-2">
                       <span
                         aria-hidden="true"
                         className="flex shrink-0 items-center"
@@ -558,7 +581,7 @@ export function SessionManagerPage({
               onValueChange={(value) => setGroupMode(value as GroupMode)}
             >
               <SelectTrigger
-                className="h-8 w-[104px] text-caption"
+                className="h-8 w-[84px] text-caption"
                 aria-label={t("sessionManager.groupMode", {
                   defaultValue: "分组方式",
                 })}
@@ -591,6 +614,7 @@ export function SessionManagerPage({
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
                 <DropdownMenuCheckboxItem
+                  className="ps-8"
                   checked={searchMode === "content"}
                   onCheckedChange={(checked) =>
                     setSearchMode(checked === true ? "content" : "metadata")
@@ -632,7 +656,10 @@ export function SessionManagerPage({
           )}
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto p-2">
+        <div
+          className="min-h-0 flex-1 overflow-y-auto p-2"
+          data-compact={compact ? "true" : undefined}
+        >
           {sessionsQuery.isLoading ? (
             <p className="p-4 text-caption text-fg-3">
               {t("common.loading", { defaultValue: "加载中…" })}
@@ -656,6 +683,7 @@ export function SessionManagerPage({
                       active={key === selectedKey}
                       selectionMode={selectionMode}
                       checked={checkedKeys.has(key)}
+                      compact={compact}
                       onSelect={() => setSelectedKey(key)}
                       onToggleChecked={() => toggleChecked(key)}
                     />
@@ -696,6 +724,7 @@ export function SessionManagerPage({
                       <button
                         type="button"
                         className="flex w-full items-center gap-1.5 rounded-control px-2 py-1.5 text-start transition-colors hover:bg-subtle focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                        title={group.path ?? undefined}
                       >
                         <ChevronRight
                           aria-hidden="true"
@@ -705,12 +734,12 @@ export function SessionManagerPage({
                           )}
                         />
                         <span className="flex min-w-0 flex-1 items-baseline gap-1.5 overflow-hidden">
-                          <span className="whitespace-nowrap text-body font-medium text-fg-1">
+                          <span className="min-w-0 truncate text-body font-medium text-fg-1">
                             {group.label}
                           </span>
                           {group.path && (
                             <span
-                              className="min-w-0 truncate text-badge text-fg-3"
+                              className="min-w-0 truncate text-badge text-fg-3 max-lg:hidden"
                               title={group.path}
                             >
                               {shortenHomePath(group.path)}

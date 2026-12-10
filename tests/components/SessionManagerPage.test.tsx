@@ -3,7 +3,15 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { initReactI18next } from "react-i18next";
 import i18n from "i18next";
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 
 import zh from "@/i18n/locales/zh.json";
 import { SessionManagerPage } from "@/components/sessions/SessionManagerPage";
@@ -103,6 +111,25 @@ const renderPage = () => {
   );
 };
 
+/** 模拟视口是否窄于阅读器隐藏「对话目录」的 lg 断点。 */
+const stubViewport = (compact: boolean) => {
+  const query = {
+    matches: compact,
+    media: "(max-width: 1023.98px)",
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    dispatchEvent: vi.fn(),
+    onchange: null,
+  } as unknown as MediaQueryList;
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn(() => query),
+  );
+  return query;
+};
+
 /** 用顶栏的分组方式下拉切到「按项目」/「按时间」。 */
 const switchGroupMode = async (
   user: ReturnType<typeof userEvent.setup>,
@@ -154,6 +181,10 @@ describe("SessionManagerPage", () => {
     vi.spyOn(sessionsApi, "exportMarkdown").mockResolvedValue(
       "/tmp/Runtime contract.md",
     );
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
   });
 
   it("opens a session, renders its transcript, and exports Markdown", async () => {
@@ -247,6 +278,25 @@ describe("SessionManagerPage", () => {
     const header = screen.getByRole("button", { name: /^project/ });
     expect(header).toHaveAttribute("aria-expanded", "true");
     expect(screen.getAllByText("Runtime contract").length).toBeGreaterThan(0);
+  });
+
+  it("uses the compact panel below the outline breakpoint", async () => {
+    stubViewport(true);
+    renderPage();
+
+    await screen.findByText("Runtime contract");
+    expect(document.querySelector("[data-compact]")).toHaveAttribute(
+      "data-compact",
+      "true",
+    );
+  });
+
+  it("keeps the comfortable panel on wide viewports", async () => {
+    stubViewport(false);
+    renderPage();
+
+    await screen.findByText("Runtime contract");
+    expect(document.querySelector("[data-compact]")).toBeNull();
   });
 
   it("lists every visible agent with its icon in the source filter", async () => {

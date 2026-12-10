@@ -20,6 +20,8 @@ interface SessionItemProps {
   active: boolean;
   selectionMode: boolean;
   checked: boolean;
+  /** 紧凑模式：面板收窄时让标题独占整行，Agent 图标缩到第二排。 */
+  compact?: boolean;
   onSelect: () => void;
   onToggleChecked: () => void;
 }
@@ -29,6 +31,7 @@ export function SessionItem({
   active,
   selectionMode,
   checked,
+  compact = false,
   onSelect,
   onToggleChecked,
 }: SessionItemProps) {
@@ -40,6 +43,8 @@ export function SessionItem({
     : t("sessionManager.unknownDirectory", {
         defaultValue: "Unknown directory",
       });
+
+  const stopPropagation = (event: React.MouseEvent) => event.stopPropagation();
 
   return (
     <div
@@ -61,32 +66,57 @@ export function SessionItem({
           : "border-transparent hover:bg-subtle",
       )}
     >
-      {selectionMode ? (
-        <span
-          className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center"
-          onClick={(event) => event.stopPropagation()}
-        >
-          <Checkbox checked={checked} onCheckedChange={onToggleChecked} />
-        </span>
-      ) : (
-        <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center">
-          <SessionProviderIcon providerId={session.providerId} size={18} />
-        </span>
-      )}
+      {!compact &&
+        (selectionMode ? (
+          <span
+            className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center"
+            onClick={stopPropagation}
+          >
+            <Checkbox checked={checked} onCheckedChange={onToggleChecked} />
+          </span>
+        ) : (
+          <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center">
+            <SessionProviderIcon providerId={session.providerId} size={18} />
+          </span>
+        ))}
 
       <span className="min-w-0 flex-1">
-        <span className="flex items-baseline gap-2">
-          <span className="truncate text-body font-medium text-fg-1">
-            {title}
-          </span>
+        <span className="block truncate text-body font-medium text-fg-1">
+          {title}
+        </span>
+        <span
+          className={`mt-0.5 flex items-center text-caption text-fg-3 ${
+            compact ? "gap-0.5" : "gap-1.5"
+          }`}
+        >
+          {compact ? (
+            <span className="flex shrink-0 items-center gap-1">
+              {selectionMode ? (
+                <span
+                  className="flex shrink-0 items-center"
+                  onClick={stopPropagation}
+                >
+                  <Checkbox
+                    checked={checked}
+                    onCheckedChange={onToggleChecked}
+                  />
+                </span>
+              ) : (
+                <SessionProviderIcon
+                  providerId={session.providerId}
+                  size={14}
+                />
+              )}
+              <span className="shrink-0">{provider}</span>
+            </span>
+          ) : (
+            <span className="shrink-0">{provider}</span>
+          )}
+          <span aria-hidden="true">·</span>
+          <span className="min-w-0 truncate">{directory}</span>
           <span className="ms-auto shrink-0 text-badge text-fg-3">
             {formatRelativeTime(session.lastActiveAt ?? session.createdAt, t)}
           </span>
-        </span>
-        <span className="mt-0.5 flex items-center gap-1.5 text-caption text-fg-3">
-          <span className="shrink-0">{provider}</span>
-          <span aria-hidden="true">·</span>
-          <span className="truncate">{directory}</span>
         </span>
       </span>
 
