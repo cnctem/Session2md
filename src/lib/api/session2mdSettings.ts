@@ -17,12 +17,9 @@ export interface Session2mdSettings {
   exportToolInputs: boolean;
   exportToolOutputs: boolean;
   exportSystem: boolean;
-  defaultExpandThinking: boolean;
-  defaultExpandTools: boolean;
-  defaultExpandSystem: boolean;
-  renderMarkdown: boolean;
-  showMessageModel: boolean;
   exportModel: boolean;
+  sessionContentSearchEnabled: boolean;
+  exportFormat: "session2md" | "reader";
 }
 
 export interface Session2mdSettingsSnapshot extends Session2mdSettings {

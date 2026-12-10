@@ -1,15 +1,16 @@
-use std::collections::{HashMap, HashSet};
-use std::fs::File;
-use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::session_manager::{paths::grok_dir, SessionMessage, SessionMessageKind, SessionMeta};
+use crate::session_manager::model::{SessionBlock, ToolStatus};
+use crate::session_manager::{SessionMessage, SessionMeta};
 
-use super::common::{messages_from_parts, normalize_content_parts, ContentPart};
-use super::utils::{parse_timestamp_to_ms, truncate_summary, TITLE_MAX_CHARS};
+use super::blocks::{assign_turn_ids, openai_tool_calls, tool_result_block};
+use super::utils::{
+    extract_text, for_each_jsonl_value, parse_timestamp_to_ms, truncate_summary, ScanStatus,
+    TITLE_MAX_CHARS,
+};
 
 #[derive(Debug, Deserialize)]
 struct GrokSessionInfo {
@@ -33,15 +34,8 @@ struct GrokSessionSummary {
     last_active_at: Option<Value>,
 }
 
-#[derive(Clone)]
-struct GrokToolCompletion {
-    tool_name: Option<String>,
-    outcome: Option<String>,
-    duration_ms: Option<u64>,
-}
-
 pub fn session_roots() -> Vec<PathBuf> {
-    let config_dir = grok_dir();
+    let config_dir = crate::grok_config::get_grok_config_dir();
     vec![
         config_dir.join("sessions"),
         config_dir.join("archived_sessions"),
@@ -49,203 +43,97 @@ pub fn session_roots() -> Vec<PathBuf> {
 }
 
 pub fn scan_sessions() -> Vec<SessionMeta> {
+    scan_sessions_with_status(&mut ScanStatus::default())
+}
+
+pub(crate) fn scan_sessions_with_status(status: &mut ScanStatus) -> Vec<SessionMeta> {
     let mut summaries = Vec::new();
     for root in session_roots() {
-        collect_summary_files(&root, &mut summaries);
+        collect_summary_files_with_status(&root, &mut summaries, status);
     }
     summaries
         .into_iter()
-        .filter_map(|path| parse_summary(&path))
+        .filter_map(|path| parse_summary_with_status(&path, status))
         .collect()
 }
 
+/// `chat_history.jsonl`：`type ∈ {system, user, assistant, tool}`。
+///
+/// 会话的 sourcePath 是同目录的 `summary.json`；大内容的 Jsonl 引用指向 chat_history.jsonl
+/// 的行（`content::resolve_content_ref` 对 grokbuild 固定改读该文件）。`tool` 记录的配对字段与
+/// assistant 的 `tool_calls` 都是按 OpenAI 形状推断（待核实），缺失时 `callId` 为空串。
 pub fn load_messages(path: &Path) -> Result<Vec<SessionMessage>, String> {
     let session_dir = path
         .parent()
         .ok_or_else(|| format!("Invalid Grok Build session path: {}", path.display()))?;
     let chat_path = session_dir.join("chat_history.jsonl");
-    let file = File::open(&chat_path)
-        .map_err(|e| format!("Failed to open Grok Build chat history: {e}"))?;
-    let reader = BufReader::new(file);
+    if !chat_path.is_file() {
+        return Err(format!(
+            "Failed to open Grok Build chat history: {}",
+            chat_path.display()
+        ));
+    }
     let mut messages = Vec::new();
-    let completion_list = load_tool_completions(session_dir);
-    let completions = completion_list.iter().cloned().collect::<HashMap<_, _>>();
-    let mut seen_completions = HashSet::new();
 
-    for line in reader.lines().map_while(Result::ok) {
-        let Ok(value) = serde_json::from_str::<Value>(&line) else {
-            continue;
-        };
+    for_each_jsonl_value(&chat_path, |span, value| {
         let kind = value.get("type").and_then(Value::as_str).unwrap_or("");
+        let role = match kind {
+            "system" | "user" | "assistant" | "tool" => kind,
+            // Reasoning records can contain encrypted/internal state and are not
+            // conversation messages shown by Grok's own history view.
+            _ => return Ok(()),
+        };
+        let text = value.get("content").map(extract_text).unwrap_or_default();
+        let blocks = match role {
+            "tool" => vec![tool_result_block(
+                value
+                    .get("tool_call_id")
+                    .or_else(|| value.get("call_id"))
+                    .and_then(Value::as_str)
+                    .unwrap_or_default(),
+                ToolStatus::Unknown,
+                &text,
+                || Some(span.content_ref("/content")),
+            )],
+            "assistant" => {
+                let mut blocks = Vec::new();
+                if !text.trim().is_empty() {
+                    blocks.push(SessionBlock::text(text));
+                }
+                blocks.extend(openai_tool_calls(value.get("tool_calls"), |pointer| {
+                    Some(span.content_ref(format!("/tool_calls{pointer}")))
+                }));
+                blocks
+            }
+            _ if text.trim().is_empty() => Vec::new(),
+            _ => vec![SessionBlock::text(text)],
+        };
         let ts = value
             .get("timestamp")
             .or_else(|| value.get("ts"))
             .and_then(parse_timestamp_to_ms);
-        let mut parts = Vec::new();
-        match kind {
-            "system" | "user" | "assistant" => {
-                if let Some(content) = value.get("content") {
-                    parts.extend(normalize_content_parts(content));
-                }
-                if let Some(tool_calls) = value.get("tool_calls") {
-                    parts.extend(normalize_content_parts(tool_calls));
-                }
-            }
-            "reasoning" => {
-                if let Some(summary) = value.get("summary") {
-                    parts.extend(
-                        normalize_content_parts(summary)
-                            .into_iter()
-                            .map(ContentPart::into_reasoning),
-                    );
-                }
-            }
-            "tool_result" => {
-                let tool_call_id = value
-                    .get("tool_call_id")
-                    .or_else(|| value.get("toolCallId"))
-                    .and_then(Value::as_str)
-                    .map(str::to_string);
-                let mut content = value
-                    .get("content")
-                    .map(|content| {
-                        normalize_content_parts(content)
-                            .into_iter()
-                            .map(|part| part.content)
-                            .collect::<Vec<_>>()
-                            .join("\n")
-                    })
-                    .unwrap_or_default();
-                let completion = tool_call_id
-                    .as_deref()
-                    .and_then(|id| completions.get(id))
-                    .cloned();
-                if let Some(id) = tool_call_id.as_deref() {
-                    seen_completions.insert(id.to_string());
-                }
-                if let Some(completion) = completion.as_ref() {
-                    content = append_tool_completion(&content, completion);
-                }
-                parts.push(ContentPart::tool_result_with_metadata(
-                    content,
-                    tool_call_id,
-                    completion.and_then(|completion| completion.tool_name),
-                ));
-            }
-            "tool" => {
-                if let Some(content) = value.get("content") {
-                    parts.extend(normalize_content_parts(content).into_iter().map(|part| {
-                        ContentPart::tool_result_with_metadata(
-                            part.content,
-                            value
-                                .get("tool_call_id")
-                                .or_else(|| value.get("toolCallId"))
-                                .and_then(Value::as_str)
-                                .map(str::to_string),
-                            None,
-                        )
-                    }));
-                }
-            }
-            _ => continue,
+        let mut message = SessionMessage::from_blocks(role, ts, blocks);
+        if message.is_empty() {
+            return Ok(());
         }
-        let role = if kind == "reasoning" {
-            "assistant"
-        } else if kind == "tool_result" || kind == "tool" {
-            "tool"
-        } else {
-            kind
-        };
-        messages.extend(messages_from_parts(role, &parts, ts));
-    }
+        // system prompt 属于注入内容，默认隐藏
+        message.injected = role == "system";
+        messages.push(message);
+        Ok(())
+    })?;
 
-    for (id, completion) in completion_list {
-        if seen_completions.contains(&id) {
-            continue;
-        }
-        let content = append_tool_completion("", &completion);
-        if content.is_empty() {
-            continue;
-        }
-        messages.push(SessionMessage {
-            role: "tool".to_string(),
-            content,
-            kind: SessionMessageKind::ToolResult,
-            tool_call_id: Some(id),
-            tool_name: completion.tool_name,
-            ts: None,
-            metadata: None,
-        });
-    }
-
+    assign_turn_ids(&mut messages);
     Ok(messages)
 }
 
-fn load_tool_completions(session_dir: &Path) -> Vec<(String, GrokToolCompletion)> {
-    let path = session_dir.join("events.jsonl");
-    let Ok(file) = File::open(path) else {
-        return Vec::new();
-    };
-    let reader = BufReader::new(file);
-    let mut completions = Vec::new();
-    for line in reader.lines().map_while(Result::ok) {
-        let Ok(value) = serde_json::from_str::<Value>(&line) else {
-            continue;
-        };
-        if value.get("type").and_then(Value::as_str) != Some("tool_completed") {
-            continue;
-        }
-        let Some(id) = value
-            .get("tool_call_id")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|id| !id.is_empty())
-        else {
-            continue;
-        };
-        completions.push((
-            id.to_string(),
-            GrokToolCompletion {
-                tool_name: value
-                    .get("tool_name")
-                    .and_then(Value::as_str)
-                    .map(str::to_string),
-                outcome: value
-                    .get("outcome")
-                    .and_then(Value::as_str)
-                    .map(str::to_string),
-                duration_ms: value.get("duration_ms").and_then(Value::as_u64),
-            },
+pub fn delete_session(root: &Path, path: &Path, session_id: &str) -> Result<bool, String> {
+    if !path.starts_with(root) {
+        return Err(format!(
+            "Grok Build session source is outside the session root: {}",
+            path.display()
         ));
     }
-    completions
-}
-
-fn append_tool_completion(content: &str, completion: &GrokToolCompletion) -> String {
-    let mut metadata = Vec::new();
-    if let Some(outcome) = completion.outcome.as_deref() {
-        metadata.push(format!("status: {outcome}"));
-    }
-    if let Some(duration_ms) = completion.duration_ms {
-        metadata.push(format!("duration: {duration_ms} ms"));
-    }
-    if metadata.is_empty() {
-        return content.to_string();
-    }
-    let metadata = format!("[{}]", metadata.join(" · "));
-    if content.trim().is_empty() {
-        metadata
-    } else if content.contains(&metadata) {
-        content.to_string()
-    } else {
-        format!("{}\n\n{metadata}", content.trim())
-    }
-}
-
-pub fn delete_session(root: &Path, path: &Path, session_id: &str) -> Result<bool, String> {
-    if !path.starts_with(root)
-        || path.file_name().and_then(|name| name.to_str()) != Some("summary.json")
-    {
+    if path.file_name().and_then(|name| name.to_str()) != Some("summary.json") {
         return Err(format!(
             "Unexpected Grok Build session source: {}",
             path.display()
@@ -261,32 +149,41 @@ pub fn delete_session(root: &Path, path: &Path, session_id: &str) -> Result<bool
     let session_dir = path
         .parent()
         .ok_or_else(|| format!("Invalid Grok Build session path: {}", path.display()))?;
-    if session_dir == root
-        || !session_dir.starts_with(root)
-        || session_dir.file_name().and_then(|name| name.to_str()) != Some(session_id)
-    {
+    if session_dir == root || !session_dir.starts_with(root) {
+        return Err(format!(
+            "Refusing to delete Grok Build session directory outside its root: {}",
+            session_dir.display()
+        ));
+    }
+    if session_dir.file_name().and_then(|name| name.to_str()) != Some(session_id) {
         return Err(format!(
             "Grok Build session directory does not match session ID: {}",
             session_dir.display()
         ));
     }
-    std::fs::remove_dir_all(session_dir).map_err(|error| {
+    std::fs::remove_dir_all(session_dir).map_err(|e| {
         format!(
-            "Failed to delete Grok Build session directory {}: {error}",
+            "Failed to delete Grok Build session directory {}: {e}",
             session_dir.display()
         )
     })?;
     Ok(true)
 }
 
+#[cfg(test)]
 fn collect_summary_files(root: &Path, files: &mut Vec<PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(root) else {
-        return;
-    };
-    for entry in entries.flatten() {
+    collect_summary_files_with_status(root, files, &mut ScanStatus::default());
+}
+
+fn collect_summary_files_with_status(
+    root: &Path,
+    files: &mut Vec<PathBuf>,
+    status: &mut ScanStatus,
+) {
+    for entry in status.entries(root) {
         let path = entry.path();
-        if path.is_dir() {
-            collect_summary_files(&path, files);
+        if status.is_dir(&path) {
+            collect_summary_files_with_status(&path, files, status);
         } else if path.file_name().and_then(|name| name.to_str()) == Some("summary.json") {
             files.push(path);
         }
@@ -300,8 +197,14 @@ fn read_summary(path: &Path) -> Result<GrokSessionSummary, String> {
         .map_err(|e| format!("Failed to parse Grok Build session summary: {e}"))
 }
 
+#[cfg(test)]
 fn parse_summary(path: &Path) -> Option<SessionMeta> {
-    let summary = read_summary(path).ok()?;
+    parse_summary_with_status(path, &mut ScanStatus::default())
+}
+
+fn parse_summary_with_status(path: &Path, status: &mut ScanStatus) -> Option<SessionMeta> {
+    let text = status.record(std::fs::read_to_string(path))?;
+    let summary: GrokSessionSummary = serde_json::from_str(&text).ok()?;
     let session_id = summary.info.id;
     let title = summary
         .generated_title
@@ -326,8 +229,8 @@ fn parse_summary(path: &Path) -> Option<SessionMeta> {
         .or(summary.updated_at.as_ref())
         .and_then(parse_timestamp_to_ms);
 
-    let session_dir = path.parent();
     Some(SessionMeta {
+        can_delete: true,
         provider_id: "grokbuild".to_string(),
         session_id: session_id.clone(),
         title,
@@ -336,41 +239,8 @@ fn parse_summary(path: &Path) -> Option<SessionMeta> {
         created_at,
         last_active_at,
         source_path: Some(path.to_string_lossy().to_string()),
-        can_delete: true,
-        models: session_dir.and_then(grok_session_models),
         resume_command: Some(format!("grok --resume {session_id}")),
     })
-}
-
-fn grok_session_models(session_dir: &Path) -> Option<Vec<String>> {
-    let file = File::open(session_dir.join("updates.jsonl")).ok()?;
-    let reader = BufReader::new(file);
-    let mut models = Vec::new();
-    for line in reader.lines().map_while(Result::ok) {
-        let Ok(value) = serde_json::from_str::<Value>(&line) else {
-            continue;
-        };
-        let Some(usage) = value
-            .get("params")
-            .and_then(|params| params.get("update"))
-            .filter(|update| {
-                update.get("sessionUpdate").and_then(Value::as_str) == Some("turn_completed")
-            })
-            .and_then(|update| update.get("usage"))
-        else {
-            continue;
-        };
-        let Some(model_usage) = usage.get("modelUsage").and_then(Value::as_object) else {
-            continue;
-        };
-        for (id, _) in model_usage {
-            if let Some(model) = super::model(Some(id.clone())) {
-                models.push(model);
-            }
-        }
-    }
-    let models = super::dedupe_models(models);
-    (!models.is_empty()).then_some(models)
 }
 
 #[cfg(test)]
@@ -403,6 +273,11 @@ mod tests {
         assert_eq!(sessions[0].provider_id, "grokbuild");
         assert_eq!(sessions[0].session_id, session_id);
         assert_eq!(sessions[0].title.as_deref(), Some("Grok session"));
+        let expected_resume = format!("grok --resume {session_id}");
+        assert_eq!(
+            sessions[0].resume_command.as_deref(),
+            Some(expected_resume.as_str())
+        );
     }
 
     #[test]
@@ -419,96 +294,91 @@ mod tests {
             ),
         )
         .expect("write chat history");
+
         let messages = load_messages(&summary_path).expect("load messages");
-        assert_eq!(messages.len(), 3);
+        assert_eq!(messages.len(), 2);
         assert_eq!(messages[0].role, "user");
         assert_eq!(messages[0].content, "hello");
-        assert_eq!(
-            messages[1].kind,
-            crate::session_manager::SessionMessageKind::Reasoning
-        );
-        assert_eq!(messages[1].content, "private");
-        assert_eq!(messages[2].content, "Hi there");
+        assert_eq!(messages[1].content, "Hi there");
     }
 
     #[test]
-    fn keeps_grok_tool_calls_and_results() {
-        let temp = tempfile::tempdir().expect("tempdir");
+    fn delete_session_removes_only_the_matching_session_directory() {
+        let temp = tempdir().expect("tempdir");
+        let root = temp.path().join("sessions");
+        let session_id = "session-to-delete";
+        let session_dir = root.join("project").join(session_id);
+        let sibling_dir = root.join("project").join("session-to-keep");
+        std::fs::create_dir_all(&session_dir).expect("create session directory");
+        std::fs::create_dir_all(&sibling_dir).expect("create sibling directory");
+        let summary_path = session_dir.join("summary.json");
+        std::fs::write(
+            &summary_path,
+            format!(r#"{{"info":{{"id":"{session_id}"}}}}"#),
+        )
+        .expect("write summary");
+        std::fs::write(sibling_dir.join("keep.txt"), "keep").expect("write sibling file");
+
+        let deleted = delete_session(&root, &summary_path, session_id).expect("delete session");
+
+        assert!(deleted);
+        assert!(!session_dir.exists());
+        assert!(sibling_dir.exists());
+    }
+
+    #[test]
+    fn delete_session_rejects_remove_dir_all_target_outside_root() {
+        let temp = tempdir().expect("tempdir");
+        let root = temp.path().join("sessions");
+        let outside_dir = temp.path().join("outside").join("session-outside");
+        std::fs::create_dir_all(&root).expect("create root");
+        std::fs::create_dir_all(&outside_dir).expect("create outside directory");
+        let summary_path = outside_dir.join("summary.json");
+        std::fs::write(&summary_path, r#"{"info":{"id":"session-outside"}}"#)
+            .expect("write summary");
+
+        let error = delete_session(&root, &summary_path, "session-outside")
+            .expect_err("outside path must be rejected");
+
+        assert!(error.contains("outside the session root"));
+        assert!(outside_dir.exists());
+    }
+
+    #[test]
+    fn grokbuild_tool_records_become_results() {
+        let temp = tempdir().expect("tempdir");
         let summary_path = temp.path().join("summary.json");
         std::fs::write(&summary_path, "{}").expect("write summary placeholder");
         std::fs::write(
             temp.path().join("chat_history.jsonl"),
             concat!(
-                "{\"type\":\"assistant\",\"content\":\"\",\"tool_calls\":[{\"id\":\"call-1\",\"name\":\"bash\",\"arguments\":\"{\\\"command\\\":\\\"pwd\\\"}\"}]}\n",
-                "{\"type\":\"tool_result\",\"tool_call_id\":\"call-1\",\"content\":[{\"type\":\"text\",\"text\":\"/tmp/project\"}]}\n"
+                "{\"type\":\"system\",\"content\":\"You are Grok.\"}\n",
+                "{\"type\":\"user\",\"content\":\"clean journal\"}\n",
+                "{\"type\":\"assistant\",\"content\":\"\",\"tool_calls\":[{\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"run_terminal_cmd\",\"arguments\":\"{\\\"command\\\":\\\"journalctl --vacuum-time=3d\\\"}\"}}]}\n",
+                "{\"type\":\"tool\",\"tool_call_id\":\"call_1\",\"content\":\"Vacuuming done\"}\n",
+                "{\"type\":\"tool\",\"content\":\"unpaired output\"}\n",
+                "{\"type\":\"assistant\",\"content\":\"freed 2.1G\"}\n"
             ),
         )
         .expect("write chat history");
-        std::fs::write(
-            temp.path().join("events.jsonl"),
-            "{\"type\":\"tool_completed\",\"tool_name\":\"bash\",\"duration_ms\":7,\"outcome\":\"success\",\"tool_call_id\":\"call-1\"}\n",
-        )
-        .expect("write events");
 
         let messages = load_messages(&summary_path).expect("load messages");
-        assert_eq!(messages.len(), 2);
+        assert_eq!(messages.len(), 6);
+        assert!(messages[0].injected);
+        assert_eq!(messages[0].turn_id.as_deref(), Some("t0"));
         assert_eq!(
-            messages[0].kind,
-            crate::session_manager::SessionMessageKind::ToolCall
+            messages[2].content,
+            "[Tool: run_terminal_cmd] journalctl --vacuum-time=3d"
         );
-        assert_eq!(messages[0].tool_call_id.as_deref(), Some("call-1"));
-        assert_eq!(messages[0].tool_name.as_deref(), Some("bash"));
-        assert!(messages[0].content.contains("pwd"));
-        assert_eq!(
-            messages[1].kind,
-            crate::session_manager::SessionMessageKind::ToolResult
-        );
-        assert_eq!(messages[1].tool_call_id.as_deref(), Some("call-1"));
-        assert_eq!(messages[1].tool_name.as_deref(), Some("bash"));
-        assert!(messages[1].content.contains("/tmp/project"));
-        assert!(messages[1].content.contains("status: success"));
-        assert!(messages[1].content.contains("duration: 7 ms"));
-    }
-
-    #[test]
-    fn keeps_event_only_grok_tool_completions() {
-        let temp = tempfile::tempdir().expect("tempdir");
-        let summary_path = temp.path().join("summary.json");
-        std::fs::write(&summary_path, "{}").expect("write summary placeholder");
-        std::fs::write(temp.path().join("chat_history.jsonl"), "").expect("write chat history");
-        std::fs::write(
-            temp.path().join("events.jsonl"),
-            "{\"type\":\"tool_completed\",\"tool_name\":\"read_file\",\"duration_ms\":3,\"outcome\":\"success\",\"tool_call_id\":\"call-2\"}\n",
-        )
-        .expect("write events");
-
-        let messages = load_messages(&summary_path).expect("load messages");
-        assert_eq!(messages.len(), 1);
-        assert_eq!(
-            messages[0].kind,
-            crate::session_manager::SessionMessageKind::ToolResult
-        );
-        assert_eq!(messages[0].tool_name.as_deref(), Some("read_file"));
-        assert_eq!(messages[0].tool_call_id.as_deref(), Some("call-2"));
-        assert!(messages[0].content.contains("status: success"));
-        assert!(messages[0].content.contains("duration: 3 ms"));
-    }
-
-    #[test]
-    fn aggregates_models_from_turn_usage() {
-        let temp = tempfile::tempdir().expect("tempdir");
-        std::fs::write(
-            temp.path().join("updates.jsonl"),
-            concat!(
-                "{\"params\":{\"update\":{\"sessionUpdate\":\"turn_completed\",\"usage\":{\"modelUsage\":{\"grok-4.5-build\":{\"inputTokens\":1}}}}}}\n",
-                "{\"params\":{\"update\":{\"sessionUpdate\":\"turn_completed\",\"usage\":{\"modelUsage\":{\"grok-4.5-build\":{\"inputTokens\":2},\"grok-4.5-fast\":{\"inputTokens\":1}}}}}}\n"
-            ),
-        )
-        .expect("write updates");
-
-        let models = grok_session_models(temp.path()).expect("models");
-        assert_eq!(models.len(), 2);
-        assert_eq!(models[0], "grok-4.5-build");
-        assert_eq!(models[1], "grok-4.5-fast");
+        let result = |i: usize| match &messages[i].blocks[0] {
+            SessionBlock::ToolResult {
+                call_id, status, ..
+            } => (call_id.clone(), *status),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(result(3), ("call_1".into(), ToolStatus::Unknown));
+        assert_eq!(result(4), (String::new(), ToolStatus::Unknown));
+        assert_eq!(messages[4].role, "tool");
+        assert_eq!(messages[5].turn_id.as_deref(), Some("t1"));
     }
 }

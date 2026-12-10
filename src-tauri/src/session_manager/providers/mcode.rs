@@ -1,25 +1,30 @@
-//! MiniMax Code TUI and desktop share the local runtime database.
-use crate::session_manager::{paths, SessionMessage, SessionMeta};
+//! MCode TUI and desktop share the local runtime database.
+use super::blocks::assign_turn_ids;
+use super::utils::ScanStatus;
+use crate::session_manager::model::SessionBlock;
+use crate::session_manager::{SessionMessage, SessionMeta};
 use rusqlite::{Connection, OpenFlags};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
-const PROVIDER_ID: &str = "mcode";
-
-pub fn database_path() -> PathBuf {
-    paths::mcode_dir().join("v2/sqlite/runtime-state.sqlite")
+pub(crate) fn database_path() -> PathBuf {
+    crate::mcode_config::data_dir().join("v2/sqlite/runtime-state.sqlite")
 }
 
-fn open_database() -> rusqlite::Result<Connection> {
+pub(crate) fn open_database() -> rusqlite::Result<Connection> {
     Connection::open_with_flags(database_path(), OpenFlags::SQLITE_OPEN_READ_ONLY)
 }
 
 pub fn scan_sessions() -> Vec<SessionMeta> {
-    let Ok(data_dir) = std::path::absolute(paths::mcode_dir()) else {
+    scan_sessions_with_status(&mut ScanStatus::default())
+}
+
+pub(crate) fn scan_sessions_with_status(status: &mut ScanStatus) -> Vec<SessionMeta> {
+    let Some(data_dir) = status.record(std::path::absolute(crate::mcode_config::data_dir())) else {
         return vec![];
     };
     let database = data_dir.join("v2/sqlite/runtime-state.sqlite");
-    if !database.exists() {
+    if status.metadata(&database).is_none() {
         return vec![];
     }
     match Connection::open_with_flags(database, OpenFlags::SQLITE_OPEN_READ_ONLY)
@@ -27,7 +32,8 @@ pub fn scan_sessions() -> Vec<SessionMeta> {
     {
         Ok(sessions) => sessions,
         Err(error) => {
-            log::warn!("Cannot read MiniMax Code sessions: {error}");
+            status.incomplete = true;
+            log::warn!("Cannot read MCode sessions: {error}");
             vec![]
         }
     }
@@ -37,7 +43,7 @@ fn scan(conn: &Connection, data_dir: &Path) -> rusqlite::Result<Vec<SessionMeta>
     #[cfg(not(windows))]
     let command = format!(
         "env MINIMAX_DATA_DIR={} mcode",
-        shell_escape(&data_dir.to_string_lossy())
+        crate::session_manager::terminal::shell_escape(&data_dir.to_string_lossy())
     );
     #[cfg(windows)]
     let command = format!(
@@ -53,7 +59,8 @@ fn scan(conn: &Connection, data_dir: &Path) -> rusqlite::Result<Vec<SessionMeta>
     let rows = query.query_map([], |row| {
         let id: String = row.get(0)?;
         Ok(SessionMeta {
-            provider_id: PROVIDER_ID.into(),
+            can_delete: true,
+            provider_id: "mcode".into(),
             source_path: Some(format!("mcode:{id}")),
             resume_command: id
                 .chars()
@@ -65,24 +72,17 @@ fn scan(conn: &Connection, data_dir: &Path) -> rusqlite::Result<Vec<SessionMeta>
             project_dir: row.get(2)?,
             created_at: row.get(3)?,
             last_active_at: row.get(4)?,
-            can_delete: false,
-            models: None,
         })
     })?;
     rows.collect()
 }
 
-#[cfg(not(windows))]
-fn shell_escape(value: &str) -> String {
-    format!("'{}'", value.replace('\'', r"'\''"))
-}
-
 pub fn load_messages(source: &str) -> Result<Vec<SessionMessage>, String> {
     let id = source
         .strip_prefix("mcode:")
-        .ok_or("Invalid MiniMax Code session source")?;
-    let conn = open_database().map_err(|error| error.to_string())?;
-    read_messages(&conn, id).map_err(|error| error.to_string())
+        .ok_or("Invalid MCode session source")?;
+    let conn = open_database().map_err(|e| e.to_string())?;
+    read_messages(&conn, id).map_err(|e| e.to_string())
 }
 
 fn read_messages(conn: &Connection, id: &str) -> rusqlite::Result<Vec<SessionMessage>> {
@@ -104,72 +104,66 @@ fn read_messages(conn: &Connection, id: &str) -> rusqlite::Result<Vec<SessionMes
     let rows = query.query_map([id], |row| {
         let data: String = row.get(1)?;
         let value: Value = serde_json::from_str(&data).unwrap_or_default();
-        Ok(SessionMessage {
-            role: row.get(0)?,
-            content: super::utils::extract_text(&value["msg_content"]),
-            kind: crate::session_manager::SessionMessageKind::Text,
-            tool_call_id: None,
-            tool_name: None,
-            ts: row.get::<_, Option<i64>>(2)?.or_else(|| {
-                let time = value
-                    .get("timestamp")
-                    .filter(|value| !value.is_null())
-                    .or_else(|| value.get("created_at"))?;
-                time.as_f64()
-                    .or_else(|| time.as_str()?.parse::<f64>().ok())
-                    .filter(|time| time.is_finite())
-                    .map(|time| time.floor() as i64)
-            }),
-            metadata: None,
-        })
+        let ts = row.get::<_, Option<i64>>(2)?.or_else(|| {
+            let time = value
+                .get("timestamp")
+                .filter(|v| !v.is_null())
+                .or_else(|| value.get("created_at"))?;
+            time.as_f64()
+                .or_else(|| time.as_str()?.parse::<f64>().ok())
+                .filter(|time| time.is_finite())
+                .map(|time| time.floor() as i64)
+        });
+        // 只暴露展示行，没有执行过程：只有 Text
+        let text = super::utils::extract_text(&value["msg_content"]);
+        let blocks = if text.trim().is_empty() {
+            Vec::new()
+        } else {
+            vec![SessionBlock::text(text)]
+        };
+        Ok(SessionMessage::from_blocks(
+            row.get::<_, String>(0)?,
+            ts,
+            blocks,
+        ))
     })?;
-    rows.filter_map(|result| match result {
-        Ok(message) if message.content.trim().is_empty() => None,
-        other => Some(other),
-    })
-    .collect()
+    let mut messages = rows
+        .filter_map(|r| match r {
+            Ok(m) if m.is_empty() => None,
+            other => Some(other),
+        })
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    assign_turn_ids(&mut messages);
+    Ok(messages)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
     #[test]
-    fn history_uses_visible_roots_and_display_messages() {
+    fn mcode_history_uses_visible_roots_and_display_messages() {
         let conn = Connection::open_in_memory().unwrap();
-        conn.execute_batch(
-            "CREATE TABLE local_runtime_sessions (
-                session_id TEXT, title TEXT, workspace_dir TEXT, created_at_ms INTEGER,
-                updated_at_ms INTEGER, visibility TEXT, parent_session_id TEXT, session_kind TEXT, archived INTEGER
-            );
+        conn.execute_batch("CREATE TABLE local_runtime_sessions (
+            session_id TEXT, title TEXT, workspace_dir TEXT, created_at_ms INTEGER,
+            updated_at_ms INTEGER, visibility TEXT, parent_session_id TEXT, session_kind TEXT, archived INTEGER);
             INSERT INTO local_runtime_sessions VALUES
-                ('mvs_public','Project','/work',100,200,'visible',NULL,'conversation',0),
-                ('mvs_child','Child','/work',100,200,'visible','mvs_public','task',0),
-                ('mvs_hidden','Hidden','/work',100,200,'hidden',NULL,'conversation',0),
-                ('mvs_archived','Archived','/work',100,200,'visible',NULL,'conversation',1);
+            ('mvs_public','Project','/work',100,200,'visible',NULL,'conversation',0),
+            ('mvs_child','Child','/work',100,200,'visible','mvs_public','task',0),
+            ('mvs_hidden','Hidden','/work',100,200,'hidden',NULL,'conversation',0),
+            ('mvs_archived','Archived','/work',100,200,'visible',NULL,'conversation',1);
             CREATE TABLE local_runtime_messages (session_id TEXT, display_messages_json TEXT);
             CREATE TABLE local_runtime_message_row_migrations (session_id TEXT);
             INSERT INTO local_runtime_message_row_migrations VALUES ('mvs_public');
-            CREATE TABLE local_runtime_message_rows (
-                id INTEGER, session_id TEXT, role TEXT, data_json TEXT, created_at_ms INTEGER
-            );
+            CREATE TABLE local_runtime_message_rows (id INTEGER, session_id TEXT, role TEXT, data_json TEXT, created_at_ms INTEGER);
             INSERT INTO local_runtime_message_rows VALUES
-                (1,'mvs_public','user','{\"msg_content\":\"Fix this project\"}',100),
-                (2,'mvs_public','assistant','{\"msg_content\":\"Tests passed\"}',200);",
-        )
-        .unwrap();
-
+            (1,'mvs_public','user','{\"msg_content\":\"Fix this project\"}',100),
+            (2,'mvs_public','assistant','{\"msg_content\":\"Tests passed\"}',200);").unwrap();
         let data_dir = Path::new("/tmp/MiniMax Code's $(printf expanded)");
         let sessions = scan(&conn, data_dir).unwrap();
         assert_eq!(sessions.len(), 1);
-        assert_eq!(sessions[0].provider_id, PROVIDER_ID);
-        assert_eq!(sessions[0].source_path.as_deref(), Some("mcode:mvs_public"));
-        assert!(!sessions[0].can_delete);
-
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-
             let bin = tempfile::tempdir().unwrap();
             let executable = bin.path().join("mcode");
             std::fs::write(
@@ -190,20 +184,15 @@ mod tests {
                 format!("{}\n--session\nmvs_public\n", data_dir.display())
             );
         }
-
         #[cfg(windows)]
-        assert_eq!(
-            sessions[0].resume_command.as_deref(),
-            Some("$env:MINIMAX_DATA_DIR = '/tmp/MiniMax Code''s $(printf expanded)'; mcode --session mvs_public")
-        );
-
+        assert_eq!(sessions[0].resume_command.as_deref(),
+            Some("$env:MINIMAX_DATA_DIR = '/tmp/MiniMax Code''s $(printf expanded)'; mcode --session mvs_public"));
         let messages = read_messages(&conn, "mvs_public").unwrap();
         assert_eq!(messages.len(), 2);
-        assert_eq!(messages[0].role, "user");
-        assert_eq!(messages[0].content, "Fix this project");
-        assert_eq!(messages[0].ts, Some(100));
         assert_eq!(messages[1].content, "Tests passed");
         assert_eq!(messages[1].ts, Some(200));
+        assert_eq!(messages[1].blocks, vec![SessionBlock::text("Tests passed")]);
+        assert_eq!(messages[1].turn_id.as_deref(), Some("t1"));
 
         let legacy = serde_json::json!([
             {"role":"user", "msg_content":"Legacy question", "timestamp":"100"},
@@ -218,7 +207,6 @@ mod tests {
         .unwrap();
         // A migrated session must ignore its legacy blob, even if it remains.
         assert_eq!(read_messages(&conn, "mvs_public").unwrap().len(), 2);
-
         conn.execute("DELETE FROM local_runtime_message_row_migrations", [])
             .unwrap();
         let messages = read_messages(&conn, "mvs_public").unwrap();

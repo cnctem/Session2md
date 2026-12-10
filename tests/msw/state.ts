@@ -7,11 +7,10 @@ import {
   type SessionProviderId,
 } from "@/lib/sessionProviders";
 import type {
+  SessionContentSearchResult,
   SessionMessage,
   SessionMeta,
-  SessionSearchHit,
-  SessionSearchRequest,
-  SessionSearchResponse,
+  SessionTextRange,
 } from "@/types";
 
 const clone = <T>(value: T): T => structuredClone(value);
@@ -28,12 +27,9 @@ const createDefaultSettings = (): Session2mdSettings => ({
   exportToolInputs: false,
   exportToolOutputs: false,
   exportSystem: false,
-  defaultExpandThinking: false,
-  defaultExpandTools: false,
-  defaultExpandSystem: false,
-  renderMarkdown: true,
-  showMessageModel: true,
   exportModel: false,
+  sessionContentSearchEnabled: true,
+  exportFormat: "session2md",
 });
 
 let sessionsState: SessionMeta[] = [];
@@ -51,136 +47,92 @@ export const listSessions = () => clone(sessionsState);
 export const getSessionMessages = (providerId: string, sourcePath: string) =>
   clone(sessionMessagesState[sessionMessageKey(providerId, sourcePath)] ?? []);
 
-export const searchSessions = (
-  request: SessionSearchRequest,
-): SessionSearchResponse => {
-  const terms = request.query.toLowerCase().split(/\s+/).filter(Boolean);
-  const results = sessionsState.flatMap((session) => {
-    if (
-      request.providerIds.length > 0 &&
-      !request.providerIds.includes(session.providerId)
-    ) {
-      return [];
+/** Plain-text projection used by the mocked FTS endpoint. */
+export const messageText = (message: SessionMessage): string => {
+  if (message.content) return message.content;
+  const parts: string[] = [];
+  for (const block of message.blocks ?? []) {
+    switch (block.type) {
+      case "text":
+      case "thinking":
+        parts.push(block.text);
+        break;
+      case "tool_call":
+        parts.push(block.title || block.rawName);
+        break;
+      case "tool_result":
+        parts.push(block.preview);
+        break;
+      case "event":
+        parts.push(block.text ?? "");
+        break;
+      default:
+        break;
     }
-    if (
-      request.projectDir &&
-      !session.projectDir
-        ?.toLowerCase()
-        .includes(request.projectDir.toLowerCase())
-    ) {
-      return [];
-    }
-    const activeAt = session.lastActiveAt ?? session.createdAt;
-    if (request.activeFrom !== undefined || request.activeTo !== undefined) {
-      if (
-        activeAt === undefined ||
-        (request.activeFrom !== undefined && activeAt < request.activeFrom) ||
-        (request.activeTo !== undefined && activeAt > request.activeTo)
-      ) {
-        return [];
-      }
-    }
+  }
+  return parts.filter(Boolean).join("\n\n");
+};
 
-    const metadata = [
-      { field: "title" as const, text: session.title },
-      { field: "summary" as const, text: session.summary },
-      { field: "sessionId" as const, text: session.sessionId },
-      { field: "projectDir" as const, text: session.projectDir ?? undefined },
-      { field: "sourcePath" as const, text: session.sourcePath },
-    ];
+const snippetFor = (text: string): {
+  text: string;
+  highlights: SessionTextRange[];
+} => ({
+  text: text.replace(/\s+/g, " ").trim().slice(0, 200),
+  highlights: [],
+});
+
+export const searchSessionContent = (
+  query: string,
+  providerIds: string[] | undefined,
+): SessionContentSearchResult => {
+  const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!terms.length) {
+    return { hits: [], status: { running: false, processed: 0, total: 0 } };
+  }
+  const hits = sessionsState.flatMap((session) => {
+    if (providerIds?.length && !providerIds.includes(session.providerId)) {
+      return [];
+    }
     const messages = getSessionMessages(
       session.providerId,
       session.sourcePath ?? "",
     );
-    const hits: SessionSearchHit[] = [];
-
-    if (terms.length > 0) {
-      for (const item of metadata) {
-        const text = item.text?.trim();
-        if (text && terms.every((term) => text.toLowerCase().includes(term))) {
-          hits.push({ field: item.field, snippet: text });
-        }
-      }
-      messages.forEach((message, messageIndex) => {
-        const role = message.role.toLowerCase();
-        const kind = message.kind ?? "text";
-        if (request.roles.length > 0 && !request.roles.includes(role)) {
-          return;
-        }
-        if (
-          request.messageKinds.length > 0 &&
-          !request.messageKinds.includes(kind)
-        ) {
-          return;
-        }
-        if (
-          terms.every((term) => message.content.toLowerCase().includes(term))
-        ) {
-          hits.push({
-            field: "message",
-            messageIndex,
-            role: message.role,
-            kind,
-            ts: message.ts,
-            snippet: message.content,
-          });
-        }
-      });
-    } else if (request.roles.length > 0 || request.messageKinds.length > 0) {
-      messages.forEach((message, messageIndex) => {
-        const role = message.role.toLowerCase();
-        const kind = message.kind ?? "text";
-        if (request.roles.length > 0 && !request.roles.includes(role)) {
-          return;
-        }
-        if (
-          request.messageKinds.length > 0 &&
-          !request.messageKinds.includes(kind)
-        ) {
-          return;
-        }
-        hits.push({
-          field: "message",
-          messageIndex,
-          role: message.role,
-          kind,
-          ts: message.ts,
-          snippet: message.content,
-        });
-      });
-    } else {
-      return [
-        {
-          session: clone(session),
-          score: 0,
-          totalMatches: 0,
-          hits: [],
-        },
-      ];
-    }
-
-    if (hits.length === 0) return [];
+    const snippets = messages
+      .map((message, messageIndex) => ({ message, messageIndex }))
+      .filter(({ message }) => {
+        const text = messageText(message).toLowerCase();
+        return terms.every((term) => text.includes(term));
+      })
+      .slice(0, 3)
+      .map(({ message, messageIndex }) => ({
+        messageIndex,
+        ...snippetFor(messageText(message)),
+      }));
+    if (!snippets.length) return [];
     return [
       {
-        session: clone(session),
-        score: hits.length,
-        totalMatches: hits.length,
-        hits: hits.slice(0, 20),
+        providerId: session.providerId,
+        sourcePath: session.sourcePath ?? "",
+        snippets,
+        matchCount: snippets.length,
       },
     ];
   });
-
   return {
-    results: results.slice(0, 100),
-    totalSessions: results.length,
-    totalMatches: results.reduce(
-      (total, result) => total + result.totalMatches,
-      0,
-    ),
-    truncated: results.length > 100,
-    failedSessions: 0,
+    hits,
+    status: {
+      running: false,
+      processed: sessionsState.length,
+      total: sessionsState.length,
+    },
   };
 };
+
+export const sessionIndexStatus = () => ({
+  running: false,
+  processed: sessionsState.length,
+  total: sessionsState.length,
+});
 
 export const deleteSession = (
   providerId: string,
@@ -222,13 +174,6 @@ export const setHiddenSessionProviders = (providerIds: SessionProviderId[]) => {
   };
 };
 
-export const setSession2mdRenderMarkdown = (renderMarkdown: boolean) => {
-  session2mdSettingsState = {
-    ...session2mdSettingsState,
-    renderMarkdown,
-  };
-};
-
 export const setSession2mdPromptBeforeExport = (
   promptBeforeExport: boolean,
 ) => {
@@ -247,17 +192,6 @@ export const setSession2mdExportOptions = (options: {
   session2mdSettingsState = {
     ...session2mdSettingsState,
     ...options,
-  };
-};
-
-export const setSession2mdDefaultExpansion = (settings: {
-  defaultExpandThinking?: boolean;
-  defaultExpandTools?: boolean;
-  defaultExpandSystem?: boolean;
-}) => {
-  session2mdSettingsState = {
-    ...session2mdSettingsState,
-    ...settings,
   };
 };
 

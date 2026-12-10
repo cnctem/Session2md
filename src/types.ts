@@ -477,83 +477,244 @@ export interface SessionMeta {
   lastActiveAt?: number;
   sourcePath?: string;
   resumeCommand?: string;
+  /** Backend-computed; absent means the UI derives it from the provider. */
   canDelete?: boolean;
-  models?: string[];
 }
 
-export type SessionMessageKind =
-  | "text"
-  | "reasoning"
-  | "toolCall"
-  | "toolResult";
+// ─── 会话阅读页数据模型（对应 Rust session_manager/model.rs） ───
+
+export type ToolKind =
+  | "shell"
+  | "read"
+  | "search"
+  | "edit"
+  | "write"
+  | "web"
+  | "mcp"
+  | "agent"
+  | "ask"
+  | "todo"
+  | "other";
+
+export type ToolStatus =
+  | "success"
+  | "error"
+  | "interrupted"
+  | "pending"
+  | "unknown";
+
+export type EventKind =
+  | "aborted"
+  | "compaction"
+  | "model_change"
+  | "thinking_level"
+  | "hook"
+  | "pr_link"
+  | "slash_command"
+  | "info"
+  | "error"
+  | "sub_agent"
+  | "goal"
+  | "other";
+
+/** 大内容的「按需取」引用：前端不解析，原样回传给后端 */
+export type ContentRef =
+  | { kind: "jsonl"; offset: number; len: number; pointer: string }
+  | {
+      kind: "sqlite";
+      table: string;
+      id: string;
+      column: string;
+      pointer: string;
+    }
+  | { kind: "file"; relPath: string; pointer: string }
+  | { kind: "sidecar"; relPath: string };
+
+export type ImageSource =
+  | { kind: "inline"; content: ContentRef }
+  | { kind: "local_file"; path: string };
+
+export interface ImageRef {
+  source: ImageSource;
+  mediaType: string;
+  /** 解码后的字节数估算 */
+  size: number;
+  alt?: string;
+}
+
+export interface DiffFile {
+  path: string;
+  op: "add" | "update" | "delete" | "rename";
+  added: number;
+  removed: number;
+}
+
+export interface DiffSummary {
+  files: DiffFile[];
+  added: number;
+  removed: number;
+  full?: ContentRef;
+}
+
+export interface TextBlock {
+  type: "text";
+  text: string;
+  full?: ContentRef;
+}
+
+export interface ThinkingBlock {
+  type: "thinking";
+  text: string;
+  summary?: string;
+  redacted?: boolean;
+  durationMs?: number;
+  full?: ContentRef;
+}
+
+export interface ToolCallBlock {
+  type: "tool_call";
+  id: string;
+  rawName: string;
+  kind: ToolKind;
+  title: string;
+  detail?: string;
+  server?: string;
+  inputPreview: string;
+  inputTotalLen: number;
+  inputFull?: ContentRef;
+  diff?: DiffSummary;
+  byUser?: boolean;
+}
+
+export interface ToolResultBlock {
+  type: "tool_result";
+  callId: string;
+  status: ToolStatus;
+  preview: string;
+  totalLen: number;
+  lineCount: number;
+  truncated: boolean;
+  full?: ContentRef;
+  exitCode?: number;
+  durationMs?: number;
+  images?: ImageRef[];
+  savedPath?: string;
+}
+
+export interface ImageBlock {
+  type: "image";
+  image: ImageRef;
+}
+
+export interface EventBlock {
+  type: "event";
+  kind: EventKind;
+  text?: string;
+  url?: string;
+  full?: ContentRef;
+}
+
+export interface StepBlock {
+  type: "step";
+  phase: "start" | "finish";
+  tokens?: number;
+  costUsd?: number;
+  reason?: string;
+}
+
+export type SessionBlock =
+  | TextBlock
+  | ThinkingBlock
+  | ToolCallBlock
+  | ToolResultBlock
+  | ImageBlock
+  | EventBlock
+  | StepBlock;
+
+export interface MessageMeta {
+  model?: string;
+  inputTokens?: number;
+  outputTokens?: number;
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
+  reasoningTokens?: number;
+  costUsd?: number;
+  durationMs?: number;
+  stopReason?: string;
+}
 
 export interface SessionMessage {
   role: string;
-  content: string;
-  kind?: SessionMessageKind;
-  toolCallId?: string;
-  toolName?: string;
+  /** Legacy plain text; only present when blocks are absent. */
+  content?: string;
   ts?: number;
-  metadata?: SessionMessageMetadata;
+  id?: string;
+  turnId?: string;
+  injected?: boolean;
+  blocks?: SessionBlock[];
+  meta?: MessageMeta;
 }
 
-export interface SessionMessageMetadata {
-  models?: string[];
-}
-
-export type SessionSearchField =
-  | "title"
-  | "summary"
-  | "sessionId"
-  | "projectDir"
-  | "sourcePath"
-  | "model"
-  | "message";
-
-export interface SessionSearchRequest {
-  requestId: string;
-  query: string;
-  providerIds: string[];
-  projectDir?: string;
-  activeFrom?: number;
-  activeTo?: number;
-  roles: string[];
-  messageKinds: SessionMessageKind[];
-  includeModelMetadata?: boolean;
-  forceRefresh?: boolean;
-}
-
-export interface SessionSearchHit {
-  field: SessionSearchField;
-  messageIndex?: number;
-  role?: string;
-  kind?: SessionMessageKind;
+export interface TurnIndex {
+  turnId: string;
+  firstMessageIndex: number;
+  lastMessageIndex: number;
+  questionPreview: string;
   ts?: number;
-  snippet: string;
+  stepCount: number;
+  errorCount: number;
+  hasFinalReply: boolean;
+  aborted: boolean;
 }
 
-export interface SessionSearchResult {
-  session: SessionMeta;
-  score: number;
-  totalMatches: number;
-  hits: SessionSearchHit[];
+export type TranscriptChunk =
+  | {
+      type: "header";
+      total: number;
+      turns: TurnIndex[];
+      cached: boolean;
+      parseMs: number;
+    }
+  | { type: "messages"; start: number; messages: SessionMessage[] }
+  | { type: "done"; payloadBytes: number }
+  | { type: "error"; message: string };
+
+/** 原文 UTF-16 坐标，左闭右开；不得切开代理对。 */
+export interface SessionTextRange {
+  start: number;
+  end: number;
 }
 
-export interface SessionSearchResponse {
-  results: SessionSearchResult[];
-  totalSessions: number;
-  totalMatches: number;
-  truncated: boolean;
-  failedSessions: number;
+/** 一条命中消息的摘录 */
+export interface SessionContentSnippet {
+  messageIndex: number;
+  text: string;
+  highlights: SessionTextRange[];
 }
 
-export type SessionSearchPhase = "scanning" | "indexing" | "searching";
+export interface SessionContentHit {
+  providerId: string;
+  sourcePath: string;
+  snippets: SessionContentSnippet[];
+  matchCount: number;
+}
 
-export interface SessionSearchProgress {
-  requestId: string;
-  phase: SessionSearchPhase;
-  indexed: number;
+export interface SessionIndexStatus {
+  running: boolean;
+  processed: number;
   total: number;
+}
+
+export interface SessionContentSearchResult {
+  hits: SessionContentHit[];
+  status: SessionIndexStatus;
+}
+
+export interface BlockContent {
+  text: string;
+  totalLen: number;
+  truncated: boolean;
+  nextOffset?: number;
 }
 
 // MCP 服务器连接参数（宽松：允许扩展字段）

@@ -1,675 +1,536 @@
-use std::collections::HashSet;
-use std::fs;
-use std::path::{Path, PathBuf};
-
+//! Read Kimi Code's session metadata and committed main-agent wire history.
+use super::{blocks, utils};
+use crate::kimi_session::RequestIndex;
+use crate::session_manager::model::{ContentRef, MessageMeta, SessionBlock, ToolStatus};
+use crate::session_manager::{SessionMessage, SessionMeta};
 use serde_json::Value;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
-use crate::session_manager::{paths, SessionMessage, SessionMessageKind, SessionMeta};
-
-use super::common::{messages_from_content, read_json, read_jsonl, walk_files, ContentPart};
-
-const PROVIDER_ID: &str = "kimi";
-
-type MessageKey = (String, SessionMessageKind, String, Option<String>);
-
-struct OrderedMessage {
-    record_index: usize,
-    part_index: usize,
-    message: SessionMessage,
-}
-
-pub fn session_roots() -> Vec<PathBuf> {
-    if let Some(configured) = crate::session2md_settings::directory_override("kimi") {
-        return vec![
-            if configured.file_name().and_then(|name| name.to_str()) == Some("sessions") {
-                configured
-            } else {
-                configured.join("sessions")
-            },
-        ];
-    }
-    vec![paths::kimi_dir().join("sessions")]
+pub(crate) fn session_roots() -> Vec<PathBuf> {
+    vec![crate::kimi_config::data_dir().join("sessions")]
 }
 
 pub fn scan_sessions() -> Vec<SessionMeta> {
-    let mut seen = HashSet::new();
-    session_roots()
-        .into_iter()
-        .flat_map(|root| find_kimi_dirs(&root))
-        .filter_map(|dir| parse_session(&dir).ok())
-        .filter(|session| seen.insert(session.session_id.clone()))
-        .collect()
+    scan(&crate::kimi_config::data_dir())
+}
+
+fn scan(home: &Path) -> Vec<SessionMeta> {
+    let mut sessions = Vec::new();
+    let Ok(workspaces) = fs::read_dir(home.join("sessions")) else {
+        return sessions;
+    };
+    for workspace in workspaces.flatten() {
+        let Ok(entries) = fs::read_dir(workspace.path()) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let dir = entry.path();
+            let state = [dir.join("state.json"), dir.join("session-meta/state.json")]
+                .into_iter()
+                .find_map(|path| {
+                    fs::read(path)
+                        .ok()
+                        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+                });
+            let Some(state) = state else {
+                continue;
+            };
+            if state.get("archived").and_then(Value::as_bool) == Some(true)
+                || state
+                    .pointer("/custom/session_kind")
+                    .and_then(Value::as_str)
+                    == Some("child")
+            {
+                continue;
+            }
+            let wire = dir.join("agents/main/wire.jsonl");
+            if !wire.is_file() {
+                continue;
+            }
+            let id = entry.file_name().to_string_lossy().into_owned();
+            let command = resume_command(home, &id);
+            sessions.push(SessionMeta {
+                can_delete: true,
+                provider_id: "kimi".into(),
+                session_id: id,
+                title: state
+                    .get("title")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+                summary: state
+                    .get("lastPrompt")
+                    .and_then(Value::as_str)
+                    .map(|text| text.chars().take(200).collect()),
+                project_dir: state
+                    .get("cwd")
+                    .or_else(|| state.get("workDir"))
+                    .or_else(|| state.pointer("/custom/cwd"))
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+                created_at: state
+                    .get("createdAt")
+                    .and_then(utils::parse_timestamp_to_ms),
+                last_active_at: state
+                    .get("updatedAt")
+                    .and_then(utils::parse_timestamp_to_ms),
+                source_path: Some(wire.to_string_lossy().into_owned()),
+                resume_command: command,
+            });
+        }
+    }
+    sessions
+}
+
+fn resume_command(home: &Path, id: &str) -> Option<String> {
+    if !is_valid_session_id(id) {
+        return None;
+    }
+    #[cfg(windows)]
+    let command = format!(
+        "$env:KIMI_CODE_HOME = '{}'; kimi --session {id}",
+        home.to_string_lossy().replace('\'', "''")
+    );
+    #[cfg(not(windows))]
+    let command = format!(
+        "env KIMI_CODE_HOME={} kimi --session {id}",
+        crate::session_manager::terminal::shell_escape(&home.to_string_lossy())
+    );
+    Some(command)
+}
+
+/// Resolve branch switches before projecting messages, so undone/forked turns stay hidden.
+struct BranchSegment {
+    start: usize,
+    end: usize,
+    base: Option<(String, usize)>,
+}
+
+fn active_records(records: &[(utils::JsonlSpan, Value)]) -> Result<Vec<usize>, String> {
+    let switches: Vec<_> = records
+        .iter()
+        .enumerate()
+        .filter(|(_, (_, record))| record["type"] == "agent.switched")
+        .collect();
+    let mut active = Vec::new();
+    let mut segments = std::collections::HashMap::new();
+    let mut branch = "main".to_string();
+    let mut start = 0;
+    let mut base = None;
+    for (index, (_, record)) in switches {
+        segments.insert(
+            branch,
+            BranchSegment {
+                start,
+                end: index,
+                base,
+            },
+        );
+        branch = record
+            .get("branch")
+            .and_then(Value::as_str)
+            .ok_or("Invalid Kimi branch")?
+            .into();
+        base = Some((
+            record
+                .pointer("/base/branch")
+                .and_then(Value::as_str)
+                .ok_or("Invalid Kimi branch base")?
+                .into(),
+            record
+                .pointer("/base/line")
+                .and_then(Value::as_u64)
+                .ok_or("Invalid Kimi branch line")? as usize,
+        ));
+        start = index + 1;
+    }
+    segments.insert(
+        branch.clone(),
+        BranchSegment {
+            start,
+            end: records.len(),
+            base,
+        },
+    );
+    let mut chain = Vec::new();
+    let mut limit = records.len();
+    let mut visited = std::collections::HashSet::new();
+    loop {
+        if !visited.insert(branch.clone()) {
+            return Err("Kimi branch chain contains a cycle".into());
+        }
+        let segment = segments.get(&branch).ok_or("Unknown Kimi branch")?;
+        chain.push((segment.start, segment.end.min(limit)));
+        if let Some((parent, line)) = &segment.base {
+            branch = parent.clone();
+            limit = *line;
+        } else {
+            break;
+        }
+    }
+    for (start, end) in chain.into_iter().rev() {
+        active.extend(start..end);
+    }
+    Ok(active)
 }
 
 pub fn load_messages(path: &Path) -> Result<Vec<SessionMessage>, String> {
-    let wire = wire_path(path)?;
-    let values = read_jsonl(&wire)?;
-    let mut messages = canonical_records(&values);
-    let canonical_keys = messages
-        .iter()
-        .map(|entry| message_key(&entry.message))
-        .collect::<HashSet<_>>();
-    messages.extend(loop_event_records(&values, &canonical_keys));
-    messages.sort_by_key(|entry| (entry.record_index, entry.part_index));
-    Ok(messages.into_iter().map(|entry| entry.message).collect())
-}
-
-pub fn delete_session(root: &Path, path: &Path, session_id: &str) -> Result<bool, String> {
-    if !is_valid_session_id(session_id) {
-        return Err("Invalid Kimi session ID".to_string());
-    }
-
-    let root = root.canonicalize().map_err(|error| {
-        format!(
-            "Failed to resolve Kimi session root {}: {error}",
-            root.display()
-        )
-    })?;
-    let source = path.canonicalize().map_err(|error| {
-        format!(
-            "Failed to resolve Kimi session directory {}: {error}",
-            path.display()
-        )
-    })?;
-
-    let relative = source.strip_prefix(&root).map_err(|_| {
-        format!(
-            "Refusing to delete Kimi session outside its root: {}",
-            source.display()
-        )
-    })?;
-    // Current Kimi Code uses sessions/<workspaceId>/<sessionId>; older layouts
-    // placed the session directory directly under the sessions root.
-    let component_count = relative.components().count();
-    if !matches!(component_count, 1 | 2) {
-        return Err(format!(
-            "Refusing to delete unexpected Kimi session layout: {}",
-            source.display()
+    let mut records = Vec::new();
+    let file = fs::File::open(path).map_err(|error| error.to_string())?;
+    let mut lines = utils::LineSpans::new(std::io::BufReader::new(file));
+    while let Some(line) = lines.next_line().map_err(|error| error.to_string())? {
+        // Keep physical line positions for agent.switched base.line, including malformed tails.
+        records.push((
+            line.span,
+            serde_json::from_slice::<Value>(line.bytes).unwrap_or(Value::Null),
         ));
     }
-    if source.file_name().and_then(|name| name.to_str()) != Some(session_id) {
-        return Err(format!(
-            "Kimi session directory does not match ID {session_id}: {}",
-            source.display()
-        ));
+    let active = active_records(&records)?;
+    let mut requests = RequestIndex::default();
+    for index in &active {
+        requests.observe(&records[*index].1);
     }
-
-    let metadata = fs::symlink_metadata(&source).map_err(|error| {
-        format!(
-            "Failed to inspect Kimi session directory {}: {error}",
-            source.display()
+    // Newer files include the committed human projection. Prefer it to the old context stream.
+    let has_human = active.iter().any(|index| {
+        matches!(
+            records[*index].1["type"].as_str(),
+            Some("agent.message.appended" | "human.agent.message.appended")
         )
-    })?;
-    if !metadata.is_dir() || metadata.file_type().is_symlink() {
-        return Err(format!(
-            "Kimi session path is not a real directory: {}",
-            source.display()
-        ));
-    }
-
-    let meta = parse_session(&source)?;
-    if meta.session_id != session_id {
-        return Err(format!(
-            "Kimi session ID mismatch: expected {session_id}, found {}",
-            meta.session_id
-        ));
-    }
-
-    fs::remove_dir_all(&source).map_err(|error| {
-        format!(
-            "Failed to delete Kimi session directory {}: {error}",
-            source.display()
-        )
-    })?;
-    Ok(true)
-}
-
-fn canonical_records(values: &[Value]) -> Vec<OrderedMessage> {
-    let mut output = Vec::new();
-    let mut current_model = None;
-    for (record_index, value) in values.iter().enumerate() {
-        if let Some(model) = kimi_model_from_record(value) {
-            current_model = Some(model);
-        }
-        let mut part_index = 0;
-        let ts = record_time(value);
-        if let Some(record_type) = value.get("type").and_then(Value::as_str) {
-            match record_type {
-                "turn.prompt" => {
-                    append_ordered(
-                        &mut output,
-                        record_index,
-                        &mut part_index,
-                        messages_from_content(
-                            "user",
-                            value.get("input").unwrap_or(&Value::Null),
-                            ts,
-                        ),
-                    );
-                }
-                "context.append_message" => {
-                    if let Some(message) = value.get("message") {
-                        let role = message.get("role").and_then(Value::as_str).unwrap_or("");
-                        let content = message.get("content").unwrap_or(&Value::Null);
-                        let normalized = super::common::normalize_role(role);
-                        let normalized_messages = messages_from_content(role, content, ts);
-                        if normalized == "user"
-                            && normalized_messages.first().is_some_and(|candidate| {
-                                output.last().is_some_and(|last| {
-                                    last.message.role == "user"
-                                        && last.message.content == candidate.content
-                                })
-                            })
-                        {
-                            continue;
-                        }
-                        let mut messages = normalized_messages;
-                        attach_kimi_model(&mut messages, current_model.as_ref());
-                        append_ordered(&mut output, record_index, &mut part_index, messages);
-                        if let Some(tool_calls) = message.get("toolCalls") {
-                            let mut tool_messages =
-                                messages_from_content("assistant", tool_calls, ts);
-                            attach_kimi_model(&mut tool_messages, current_model.as_ref());
-                            append_ordered(
-                                &mut output,
-                                record_index,
-                                &mut part_index,
-                                tool_messages,
-                            );
+    });
+    let mut messages = Vec::new();
+    for index in active {
+        let (span, record) = &records[index];
+        let kind = record["type"].as_str().unwrap_or_default();
+        let (entry, pointer) = if has_human
+            && matches!(
+                kind,
+                "agent.message.appended" | "human.agent.message.appended"
+            ) {
+            (&record["message"], "/message/message")
+        } else if !has_human && kind == "context.append_message" {
+            (record, "/message")
+        } else {
+            continue;
+        };
+        let Some(raw) = record.pointer(pointer) else {
+            continue;
+        };
+        let Some(role @ ("user" | "assistant" | "tool" | "system")) = raw["role"].as_str() else {
+            continue;
+        };
+        let mut message_blocks = Vec::new();
+        let reference = |pointer: String| {
+            Some(ContentRef::Jsonl {
+                offset: span.offset,
+                len: span.len,
+                pointer,
+            })
+        };
+        if role == "tool" {
+            let text = utils::extract_text(&raw["content"]);
+            message_blocks.push(blocks::tool_result_block(
+                raw["toolCallId"].as_str().unwrap_or_default(),
+                ToolStatus::Success,
+                &text,
+                || reference(format!("{pointer}/content")),
+            ));
+        } else {
+            for (i, part) in raw["content"].as_array().into_iter().flatten().enumerate() {
+                match part["type"].as_str() {
+                    Some("text") => {
+                        if let Some(text) = part["text"].as_str() {
+                            message_blocks.push(SessionBlock::text(text));
                         }
                     }
-                }
-                _ => {}
-            }
-        }
-        if let Some(message) = value.get("message") {
-            if let Some(record_type) = message.get("type").and_then(Value::as_str) {
-                let payload = message.get("payload").unwrap_or(&Value::Null);
-                match record_type {
-                    "TurnBegin" | "SteerInput" => append_ordered(
-                        &mut output,
-                        record_index,
-                        &mut part_index,
-                        messages_from_content(
-                            "user",
-                            payload.get("user_input").unwrap_or(&Value::Null),
-                            ts,
-                        ),
-                    ),
-                    "TextPart" | "ThinkPart" => {
-                        let mut messages = messages_from_content("assistant", payload, ts);
-                        attach_kimi_model(&mut messages, current_model.as_ref());
-                        append_ordered(&mut output, record_index, &mut part_index, messages);
-                    }
-                    "ToolCall" | "ToolResult" => {
-                        let mut messages = messages_from_content("tool", payload, ts);
-                        attach_kimi_model(&mut messages, current_model.as_ref());
-                        append_ordered(&mut output, record_index, &mut part_index, messages);
-                    }
+                    Some("think") => message_blocks.push(blocks::thinking_block(
+                        part["think"].as_str().unwrap_or_default(),
+                        None,
+                        None,
+                        || reference(format!("{pointer}/content/{i}/think")),
+                    )),
                     _ => {}
                 }
             }
+            for (i, call) in raw["toolCalls"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .enumerate()
+            {
+                let input = blocks::parse_arguments(&call["arguments"]);
+                message_blocks.push(blocks::tool_call_block(
+                    blocks::ToolSource::Generic,
+                    call["id"].as_str().unwrap_or_default(),
+                    call["name"].as_str().unwrap_or_default(),
+                    &input,
+                    || reference(format!("{pointer}/toolCalls/{i}/arguments")),
+                ));
+            }
         }
-    }
-    output
-}
-
-fn loop_event_records(
-    values: &[Value],
-    canonical_keys: &HashSet<MessageKey>,
-) -> Vec<OrderedMessage> {
-    let mut output = Vec::new();
-    let mut seen = HashSet::new();
-    let mut current_model = None;
-    for (record_index, value) in values.iter().enumerate() {
-        if let Some(model) = kimi_model_from_record(value) {
-            current_model = Some(model);
-        }
-        if value.get("type").and_then(Value::as_str) != Some("context.append_loop_event") {
+        if message_blocks.is_empty() {
             continue;
         }
-        let mut part_index = 0;
-        for mut message in loop_event_messages(value) {
-            let key = message_key(&message);
-            if canonical_keys.contains(&key) || !seen.insert(key) {
-                continue;
-            }
-            if let Some(model) = current_model.as_ref() {
-                super::attach_models(std::slice::from_mut(&mut message), vec![model.clone()]);
-            }
-            append_ordered(&mut output, record_index, &mut part_index, vec![message]);
+        let mut message = SessionMessage::from_blocks(
+            role,
+            record.get("time").and_then(utils::parse_timestamp_to_ms),
+            message_blocks,
+        );
+        let meta = &entry["meta"];
+        message.injected = role == "system"
+            || matches!(
+                meta.pointer("/origin/kind")
+                    .or_else(|| raw.pointer("/origin/kind"))
+                    .and_then(Value::as_str),
+                Some("injection" | "system_trigger" | "retry" | "compaction_summary")
+            );
+        if let Some(usage) = meta.get("usage") {
+            message.meta = Some(MessageMeta {
+                model: requests.model(meta).map(str::to_owned),
+                input_tokens: usage["inputOther"].as_u64(),
+                output_tokens: usage["output"].as_u64(),
+                cache_read_tokens: usage["inputCacheRead"].as_u64(),
+                cache_write_tokens: usage["inputCacheCreation"].as_u64(),
+                duration_ms: requests
+                    .get(meta)
+                    .and_then(|info| (info.latency_ms > 0).then_some(info.latency_ms as u64)),
+                ..Default::default()
+            });
         }
+        messages.push(message);
     }
-    output
+    blocks::assign_turn_ids(&mut messages);
+    Ok(messages)
 }
 
-fn kimi_model_from_record(value: &Value) -> Option<String> {
-    super::model(
-        value
-            .get("model")
-            .or_else(|| value.get("modelAlias"))
-            .and_then(Value::as_str)
-            .map(str::to_string),
-    )
+fn is_valid_session_id(id: &str) -> bool {
+    !id.is_empty()
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
 }
 
-fn attach_kimi_model(
-    messages: &mut [crate::session_manager::SessionMessage],
-    model: Option<&String>,
-) {
-    if let Some(model) = model {
-        super::attach_models(messages, vec![model.clone()]);
+/// Mirror Kimi Code's native delete: remove `sessions/<workspace>/<id>/`, then append the
+/// `{sessionId, deleted}` tombstone to `session_index.jsonl` and drop an `.index-dirty` mark
+/// so a running Kimi reconciles its index. Kimi also compacts stale index entries on its own,
+/// so the index updates are best-effort once the directory is gone.
+pub fn delete_session(root: &Path, path: &Path, session_id: &str) -> Result<bool, String> {
+    if !is_valid_session_id(session_id) {
+        return Err("Invalid Kimi session ID".into());
     }
-}
-
-fn loop_event_messages(value: &Value) -> Vec<SessionMessage> {
-    let mut parts = Vec::new();
-    let ts = record_time(value);
-    let Some(event) = value.get("event") else {
-        return Vec::new();
-    };
-    match event.get("type").and_then(Value::as_str) {
-        Some("content.part") => {
-            if let Some(part) = event.get("part") {
-                parts.extend(super::common::normalize_content_parts(part));
-            }
-        }
-        Some("tool.call") => {
-            let arguments = event
-                .get("args")
-                .map(|value| match value {
-                    Value::String(value) => value.clone(),
-                    _ => value.to_string(),
-                })
-                .or_else(|| {
-                    event
-                        .get("display")
-                        .and_then(|display| display.get("command"))
-                        .and_then(Value::as_str)
-                        .map(str::to_string)
-                })
-                .unwrap_or_default();
-            parts.push(ContentPart::tool_call_with_metadata(
-                event
-                    .get("name")
-                    .and_then(Value::as_str)
-                    .unwrap_or("unknown"),
-                arguments,
-                event
-                    .get("toolCallId")
-                    .or_else(|| event.get("tool_call_id"))
-                    .and_then(Value::as_str)
-                    .map(str::to_string),
-            ));
-        }
-        Some("tool.result") => {
-            let result = event
-                .get("result")
-                .and_then(|result| result.get("output"))
-                .or_else(|| event.get("result"))
-                .map(|value| match value {
-                    Value::String(value) => value.clone(),
-                    _ => value.to_string(),
-                })
-                .unwrap_or_default();
-            parts.push(ContentPart::tool_result_with_metadata(
-                result,
-                event
-                    .get("toolCallId")
-                    .or_else(|| event.get("tool_call_id"))
-                    .and_then(Value::as_str)
-                    .map(str::to_string),
-                event
-                    .get("name")
-                    .and_then(Value::as_str)
-                    .map(str::to_string),
-            ));
-        }
-        _ => {}
-    }
-    super::common::messages_from_parts("assistant", &parts, ts)
-}
-
-fn append_ordered(
-    output: &mut Vec<OrderedMessage>,
-    record_index: usize,
-    part_index: &mut usize,
-    messages: Vec<SessionMessage>,
-) {
-    for message in messages {
-        output.push(OrderedMessage {
-            record_index,
-            part_index: *part_index,
-            message,
-        });
-        *part_index += 1;
-    }
-}
-
-fn message_key(message: &SessionMessage) -> MessageKey {
-    (
-        message.role.clone(),
-        message.kind.clone(),
-        message.content.clone(),
-        message.tool_call_id.clone(),
-    )
-}
-
-fn record_time(value: &Value) -> Option<i64> {
-    value
-        .get("timestamp")
-        .or_else(|| value.get("time"))
-        .or_else(|| value.get("created_at"))
-        .and_then(super::utils::parse_timestamp_to_ms)
-}
-
-fn parse_session(dir: &Path) -> Result<SessionMeta, String> {
-    let wire = wire_path(dir)?;
-    let messages = load_messages(dir)?;
-    if messages.is_empty() {
-        return Err("Kimi session has no conversational messages".to_string());
-    }
-    let state = read_json(&dir.join("state.json"), 16 * 1024 * 1024).ok();
-    let title = state
-        .as_ref()
-        .and_then(|state| {
-            state
-                .get("custom_title")
-                .and_then(Value::as_str)
-                .or_else(|| {
-                    (state.get("isCustomTitle").and_then(Value::as_bool) == Some(true))
-                        .then(|| state.get("title").and_then(Value::as_str))
-                        .flatten()
-                })
-        })
-        .filter(|title| !title.trim().is_empty())
-        .map(|title| super::utils::truncate_summary(title, 80))
-        .or_else(|| {
-            messages
-                .iter()
-                .find(|message| message.role == "user")
-                .map(|message| super::utils::truncate_summary(&message.content, 80))
-        });
-    let cwd = state.as_ref().and_then(|state| {
-        ["cwd", "workDir"]
-            .iter()
-            .find_map(|key| state.get(*key).and_then(Value::as_str))
-            .map(str::to_string)
-    });
-    let created_at = messages.iter().find_map(|message| message.ts);
-    let last_active_at = fs::metadata(&wire)
+    let session_dir = path
+        .strip_prefix(root)
         .ok()
-        .and_then(|metadata| metadata.modified().ok())
-        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|duration| duration.as_millis() as i64);
-    let session_id = dir
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or_default()
-        .to_string();
-    Ok(SessionMeta {
-        provider_id: PROVIDER_ID.to_string(),
-        can_delete: is_valid_session_id(&session_id),
-        models: None,
-        session_id,
-        title,
-        summary: None,
-        project_dir: cwd,
-        created_at,
-        last_active_at: last_active_at.or(created_at),
-        source_path: Some(dir.display().to_string()),
-        resume_command: None,
-    })
+        .filter(|rel| {
+            let parts: Vec<_> = rel.components().map(|c| c.as_os_str()).collect();
+            parts.len() == 5 && parts[2..] == ["agents", "main", "wire.jsonl"]
+        })
+        .and_then(|_| path.ancestors().nth(3))
+        .ok_or_else(|| format!("Unexpected Kimi session source: {}", path.display()))?;
+    if session_dir.file_name().and_then(|name| name.to_str()) != Some(session_id) {
+        return Err(format!(
+            "Kimi session directory does not match session ID: {}",
+            session_dir.display()
+        ));
+    }
+    fs::remove_dir_all(session_dir).map_err(|e| {
+        format!(
+            "Failed to delete Kimi session directory {}: {e}",
+            session_dir.display()
+        )
+    })?;
+
+    if let Err(e) = append_index_tombstone(root, session_id) {
+        log::warn!("Failed to record Kimi session deletion in session_index.jsonl: {e}");
+    }
+    let mark = root.join(".index-dirty").join(format!(
+        "{session_id}.{}",
+        chrono::Utc::now().timestamp_millis()
+    ));
+    if let Err(e) =
+        fs::create_dir_all(root.join(".index-dirty")).and_then(|_| fs::write(&mark, b""))
+    {
+        log::warn!("Failed to mark Kimi session index dirty: {e}");
+    }
+    Ok(true)
 }
 
-fn is_valid_session_id(session_id: &str) -> bool {
-    !session_id.is_empty()
-        && session_id.len() <= 200
-        && session_id != "."
-        && session_id != ".."
-        && session_id
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
-}
-
-fn wire_path(dir: &Path) -> Result<PathBuf, String> {
-    let root = dir.join("wire.jsonl");
-    if root.is_file() {
-        return Ok(root);
-    }
-    let nested = dir.join("agents").join("main").join("wire.jsonl");
-    if nested.is_file() {
-        return Ok(nested);
-    }
-    Err(format!(
-        "Kimi wire transcript not found in {}",
-        dir.display()
-    ))
-}
-
-fn find_kimi_dirs(root: &Path) -> Vec<PathBuf> {
-    let mut dirs = Vec::new();
-    if wire_path(root).is_ok() {
-        dirs.push(root.to_path_buf());
-        return dirs;
-    }
-    for path in walk_files(root, |path| {
-        path.file_name().and_then(|name| name.to_str()) == Some("wire.jsonl")
-    }) {
-        let Some(parent) = path.parent() else {
-            continue;
-        };
-        let dir = if parent.file_name().and_then(|name| name.to_str()) == Some("main")
-            && parent
-                .parent()
-                .and_then(Path::file_name)
-                .and_then(|name| name.to_str())
-                == Some("agents")
-        {
-            parent.parent().and_then(Path::parent).unwrap_or(parent)
-        } else {
-            parent
-        };
-        if !dir.to_string_lossy().contains("subagents") {
-            dirs.push(dir.to_path_buf());
-        }
-    }
-    dirs
+fn append_index_tombstone(root: &Path, session_id: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let Some(home) = root.parent() else {
+        return Ok(());
+    };
+    let line = serde_json::json!({ "sessionId": session_id, "deleted": true });
+    let mut file = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(home.join("session_index.jsonl"))?;
+    writeln!(file, "{line}")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn write_session(root: &Path, workspace_id: &str, session_id: &str) -> PathBuf {
-        let dir = root.join(workspace_id).join(session_id);
-        let agent_dir = dir.join("agents").join("main");
-        fs::create_dir_all(&agent_dir).expect("create session");
-        fs::write(
-            agent_dir.join("wire.jsonl"),
-            r#"{"type":"turn.prompt","input":"hello"}"#,
-        )
-        .expect("write session");
-        dir
-    }
-
+    use serde_json::json;
     #[test]
-    fn reads_new_and_old_kimi_visible_records() {
-        let root = tempfile::tempdir().expect("root");
+    fn kimi_sessions_use_native_state_and_committed_messages_once() {
+        let home = tempfile::tempdir().unwrap();
+        let dir = home.path().join("sessions/wd_project_123/session-1");
+        fs::create_dir_all(dir.join("agents/main")).unwrap();
+        fs::write(dir.join("state.json"), json!({"title":"Project","cwd":"/project","createdAt":1700000000000i64,"updatedAt":1700000001000i64}).to_string()).unwrap();
+        let wire = dir.join("agents/main/wire.jsonl");
+        let lines = [
+            json!({"type":"metadata","protocol_version":"1.5"}),
+            json!({"type":"context.append_message","message":{"role":"user","content":[{"type":"text","text":"duplicate"}]}}),
+            json!({"type":"agent.message.appended","message":{"message":{"role":"user","content":[{"type":"text","text":"Fix this"}]}}}),
+            json!({"type":"agent.message.appended","message":{"message":{"role":"assistant","content":[{"type":"text","text":"Fixed"}],"toolCalls":[]},"meta":{"model":{"provider":"custom","model":"vendor/model"},"usage":{"inputOther":10,"output":20,"inputCacheRead":30,"inputCacheCreation":0}}}}),
+        ];
         fs::write(
-            root.path().join("wire.jsonl"),
-            [
-                r#"{"type":"turn.prompt","input":"hello"}"#,
-                r#"{"timestamp":1,"message":{"type":"TextPart","payload":{"text":"answer"}}}"#,
-            ]
-            .join("\n"),
+            &wire,
+            lines
+                .iter()
+                .map(Value::to_string)
+                .collect::<Vec<_>>()
+                .join("\n"),
         )
-        .expect("write");
-        let messages = load_messages(root.path()).expect("messages");
+        .unwrap();
+        let sessions = scan(home.path());
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0].project_dir.as_deref(), Some("/project"));
+        let messages = load_messages(&wire).unwrap();
         assert_eq!(messages.len(), 2);
-        assert_eq!(messages[1].content, "answer");
-    }
-
-    #[test]
-    fn keeps_kimi_code_think_and_tool_records() {
-        let root = tempfile::tempdir().expect("root");
-        fs::write(
-            root.path().join("wire.jsonl"),
-            [
-                r#"{"type":"context.append_message","message":{"role":"user","content":[{"type":"text","text":"hello"}]}}"#,
-                r#"{"type":"context.append_message","message":{"role":"assistant","content":[{"type":"think","think":"reasoning"},{"type":"text","text":"answer"}],"toolCalls":[{"type":"function","function":{"name":"read","arguments":"{}"}}]}}"#,
-                r#"{"type":"context.append_message","message":{"role":"tool","content":[{"type":"text","text":"file contents"}]}}"#,
-            ]
-            .join("\n"),
-        )
-        .expect("write");
-        let messages = load_messages(root.path()).expect("messages");
-        assert_eq!(messages.len(), 5);
-        assert!(messages.iter().any(|message| {
-            message.role == "assistant"
-                && message.kind == crate::session_manager::SessionMessageKind::Reasoning
-                && message.content == "reasoning"
-        }));
-        assert!(messages.iter().any(|message| {
-            message.role == "assistant"
-                && message.kind == crate::session_manager::SessionMessageKind::Text
-                && message.content == "answer"
-        }));
-        assert!(messages.iter().any(|message| {
-            message.role == "tool"
-                && message.kind == crate::session_manager::SessionMessageKind::ToolCall
-                && message.tool_name.as_deref() == Some("read")
-        }));
-        assert!(messages.iter().any(|message| {
-            message.role == "tool"
-                && message.kind == crate::session_manager::SessionMessageKind::ToolResult
-                && message.content == "file contents"
-        }));
-    }
-
-    #[test]
-    fn preserves_loop_event_order_across_turns() {
-        let root = tempfile::tempdir().expect("root");
-        fs::write(
-            root.path().join("wire.jsonl"),
-            [
-                r#"{"type":"turn.prompt","input":"first"}"#,
-                r#"{"type":"context.append_loop_event","timestamp":1,"event":{"type":"content.part","part":{"type":"text","text":"first answer"}}}"#,
-                r#"{"type":"context.append_loop_event","timestamp":2,"event":{"type":"tool.call","name":"Bash","toolCallId":"call-1","args":{"command":"pwd"}}}"#,
-                r#"{"type":"context.append_loop_event","timestamp":3,"event":{"type":"tool.result","toolCallId":"call-1","result":{"output":"/tmp"}}}"#,
-                r#"{"type":"turn.prompt","input":"second"}"#,
-                r#"{"type":"context.append_loop_event","timestamp":5,"event":{"type":"content.part","part":{"type":"text","text":"second answer"}}}"#,
-            ]
-            .join("\n"),
-        )
-        .expect("write");
-
-        let messages = load_messages(root.path()).expect("messages");
-
+        assert_eq!(messages[0].content, "Fix this");
         assert_eq!(
-            messages
-                .iter()
-                .map(|message| message.content.as_str())
-                .collect::<Vec<_>>(),
-            vec![
-                "first",
-                "first answer",
-                r#"{"command":"pwd"}"#,
-                "/tmp",
-                "second",
-                "second answer",
-            ]
-        );
-        assert_eq!(
-            messages
-                .iter()
-                .map(|message| message.kind.clone())
-                .collect::<Vec<_>>(),
-            vec![
-                SessionMessageKind::Text,
-                SessionMessageKind::Text,
-                SessionMessageKind::ToolCall,
-                SessionMessageKind::ToolResult,
-                SessionMessageKind::Text,
-                SessionMessageKind::Text,
-            ]
+            messages[1].meta.as_ref().unwrap().model.as_deref(),
+            Some("vendor/model")
         );
     }
 
     #[test]
-    fn merges_loop_tool_calls_with_canonical_messages() {
-        let root = tempfile::tempdir().expect("root");
+    fn kimi_branch_switch_omits_abandoned_messages() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("wire.jsonl");
+        let message = |text| json!({"type":"context.append_message","message":{"role":"user","content":[{"type":"text","text":text}]}});
+        let lines = [
+            message("keep"),
+            message("undone"),
+            json!({"type":"agent.switched","branch":"fork","base":{"branch":"main","line":1}}),
+            message("replacement"),
+        ];
         fs::write(
-            root.path().join("wire.jsonl"),
-            [
-                r#"{"type":"context.append_message","message":{"role":"assistant","content":[{"type":"text","text":"answer"}]}}"#,
-                r#"{"type":"context.append_loop_event","event":{"type":"content.part","part":{"type":"text","text":"answer"}}}"#,
-                r#"{"type":"context.append_loop_event","event":{"type":"tool.call","name":"Bash","toolCallId":"call-1","args":{"command":"pwd"}}}"#,
-                r#"{"type":"context.append_loop_event","event":{"type":"tool.result","toolCallId":"call-1","result":{"output":"/tmp"}}}"#,
-            ]
-            .join("\n"),
+            &path,
+            lines
+                .iter()
+                .map(Value::to_string)
+                .collect::<Vec<_>>()
+                .join("\n"),
         )
-        .expect("write");
-
-        let messages = load_messages(root.path()).expect("messages");
-        assert_eq!(messages.len(), 3);
-        assert_eq!(messages[0].content, "answer");
-        assert_eq!(messages[1].kind, SessionMessageKind::ToolCall);
-        assert_eq!(messages[2].kind, SessionMessageKind::ToolResult);
-        assert!(messages.iter().any(|message| {
-            message.kind == crate::session_manager::SessionMessageKind::ToolCall
-                && message.tool_name.as_deref() == Some("Bash")
-                && message.tool_call_id.as_deref() == Some("call-1")
-                && message.content.contains("pwd")
-        }));
-        assert!(messages.iter().any(|message| {
-            message.kind == crate::session_manager::SessionMessageKind::ToolResult
-                && message.tool_call_id.as_deref() == Some("call-1")
-                && message.content == "/tmp"
-        }));
+        .unwrap();
+        let messages = load_messages(&path).unwrap();
+        assert_eq!(
+            messages
+                .iter()
+                .map(|m| m.content.as_str())
+                .collect::<Vec<_>>(),
+            vec!["keep", "replacement"]
+        );
     }
 
     #[test]
-    fn deletes_the_verified_session_directory_only() {
-        let root = tempfile::tempdir().expect("root");
-        let session = write_session(root.path(), "wd_project_hash", "session_delete");
-        let sibling = write_session(root.path(), "wd_project_hash", "session_keep");
-
-        let meta = parse_session(&session).expect("metadata");
-        assert!(meta.can_delete);
-        assert!(delete_session(root.path(), &session, "session_delete").expect("delete"));
-
-        assert!(!session.exists());
-        assert!(sibling
-            .join("agents")
-            .join("main")
-            .join("wire.jsonl")
-            .exists());
+    fn kimi_session_reader_resolves_model_from_matching_historical_request() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("wire.jsonl");
+        let lines = [
+            json!({"type":"context.append_loop_event","event":{"type":"step.begin","uuid":"step","turnId":"0","step":1}}),
+            json!({"type":"llm.request","agentId":"main","kind":"loop","turnStep":"0.1","model":"actual-model"}),
+            json!({"type":"llm.request","kind":"compaction","model":"summary-model"}),
+            json!({"type":"agent.message.appended","message":{"message":{"role":"assistant","content":[{"type":"text","text":"Result"}]},"meta":{"messageId":"response","model":{"model":"agent-loop","provider":"agent-loop"},"usage":{"inputOther":10,"output":900}}}}),
+            json!({"type":"context.append_loop_event","event":{"type":"step.end","uuid":"step","messageId":"response","llmFirstTokenLatencyMs":1000,"llmStreamDurationMs":9000}}),
+        ];
+        fs::write(
+            &path,
+            lines
+                .iter()
+                .map(|line| format!("{line}\n"))
+                .collect::<String>(),
+        )
+        .unwrap();
+        let messages = load_messages(&path).unwrap();
+        assert_eq!(messages.len(), 1);
+        let meta = messages[0].meta.as_ref().unwrap();
+        assert_eq!(meta.model.as_deref(), Some("actual-model"));
+        assert_eq!(meta.duration_ms, Some(10_000));
+        assert_eq!(meta.output_tokens, Some(900));
     }
 
     #[test]
-    fn refuses_to_delete_a_mismatched_session_id() {
-        let root = tempfile::tempdir().expect("root");
-        let session = write_session(root.path(), "wd_project_hash", "session_expected");
+    fn kimi_delete_removes_session_dir_and_records_tombstone() {
+        let home = tempfile::tempdir().unwrap();
+        let root = home.path().join("sessions");
+        let dir = root.join("wd_project_123/session_abc-1");
+        let sibling = root.join("wd_project_123/session_keep");
+        fs::create_dir_all(dir.join("agents/main")).unwrap();
+        fs::create_dir_all(sibling.join("agents/main")).unwrap();
+        let wire = dir.join("agents/main/wire.jsonl");
+        fs::write(
+            &wire, "{}
+",
+        )
+        .unwrap();
+        fs::write(
+            sibling.join("agents/main/wire.jsonl"),
+            "{}
+",
+        )
+        .unwrap();
+        fs::write(
+            home.path().join("session_index.jsonl"),
+            "{\"sessionId\":\"session_abc-1\",\"sessionDir\":\"x\",\"workDir\":\"/p\"}
+",
+        )
+        .unwrap();
 
-        let error = delete_session(root.path(), &session, "session_other")
-            .expect_err("mismatched ID should be rejected");
+        assert!(delete_session(&root, &wire, "session_abc-1").unwrap());
 
-        assert!(error.contains("does not match ID"));
-        assert!(session.exists());
+        assert!(!dir.exists());
+        assert!(sibling.exists());
+        let index = fs::read_to_string(home.path().join("session_index.jsonl")).unwrap();
+        let last: Value = serde_json::from_str(index.lines().last().unwrap()).unwrap();
+        assert_eq!(last, json!({"sessionId":"session_abc-1","deleted":true}));
+        let marks: Vec<_> = fs::read_dir(root.join(".index-dirty"))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(marks.len(), 1);
+        assert!(marks[0].starts_with("session_abc-1."));
     }
 
     #[test]
-    fn refuses_to_delete_unexpected_nested_layout() {
-        let root = tempfile::tempdir().expect("root");
-        let parent = root.path().join("nested").join("extra");
-        fs::create_dir_all(&parent).expect("create parent");
-        let session = write_session(&parent, "wd_project_hash", "session_nested");
+    fn kimi_delete_rejects_unexpected_layout_or_mismatched_id() {
+        let home = tempfile::tempdir().unwrap();
+        let root = home.path().join("sessions");
+        let dir = root.join("wd_project_123/session_abc");
+        fs::create_dir_all(dir.join("agents/sub")).unwrap();
+        let sub_wire = dir.join("agents/sub/wire.jsonl");
+        fs::write(
+            &sub_wire, "{}
+",
+        )
+        .unwrap();
+        fs::create_dir_all(dir.join("agents/main")).unwrap();
+        let wire = dir.join("agents/main/wire.jsonl");
+        fs::write(
+            &wire, "{}
+",
+        )
+        .unwrap();
 
-        let error = delete_session(root.path(), &session, "session_nested")
-            .expect_err("nested layout should be rejected");
-
-        assert!(error.contains("unexpected Kimi session layout"));
-        assert!(session.exists());
+        assert!(delete_session(&root, &sub_wire, "session_abc").is_err());
+        assert!(delete_session(&root, &wire, "session_other").is_err());
+        assert!(delete_session(&root, &wire, "../session_abc").is_err());
+        assert!(delete_session(&root.join("wd_project_123"), &wire, "session_abc").is_err());
+        assert!(dir.exists());
+        assert!(!home.path().join("session_index.jsonl").exists());
     }
 }

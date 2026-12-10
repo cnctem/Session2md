@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 const CODEX_STATE_DB_FILENAME: &str = "state_5.sqlite";
 
 pub fn home_dir() -> PathBuf {
-    dirs::home_dir().unwrap_or_else(|| PathBuf::from("."))
+    crate::config::get_home_dir()
 }
 
 pub fn claude_dir() -> PathBuf {
@@ -60,12 +60,6 @@ pub fn opencode_dir() -> PathBuf {
 
 pub fn cursor_dir() -> PathBuf {
     directory_override_or("cursor", || home_dir().join(".cursor"))
-}
-
-pub fn antigravity_dir() -> PathBuf {
-    directory_override_or("antigravity", || {
-        home_dir().join(".gemini").join("antigravity-cli")
-    })
 }
 
 pub fn reasonix_dir() -> PathBuf {
@@ -251,8 +245,22 @@ pub fn resolved_directories() -> BTreeMap<String, String> {
         ("mcode".to_string(), mcode_dir().display().to_string()),
         ("cursor".to_string(), cursor_dir().display().to_string()),
         (
-            "antigravity".to_string(),
-            antigravity_dir().display().to_string(),
+            "agy".to_string(),
+            crate::agy_config::agy_dir().display().to_string(),
+        ),
+        (
+            "codebuddy".to_string(),
+            crate::codebuddy_config::data_dir().display().to_string(),
+        ),
+        (
+            "copilot".to_string(),
+            crate::copilot_config::copilot_dir().display().to_string(),
+        ),
+        (
+            "omp".to_string(),
+            crate::omp_config::get_omp_agent_dir()
+                .map(|path| path.display().to_string())
+                .unwrap_or_else(|_| home_dir().join(".omp").join("agent").display().to_string()),
         ),
         ("reasonix".to_string(), reasonix_dir().display().to_string()),
         ("mimocode".to_string(), mimocode_dir().display().to_string()),

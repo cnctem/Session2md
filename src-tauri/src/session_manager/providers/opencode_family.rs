@@ -269,7 +269,12 @@ pub fn load_database(source: &str, provider_id: &str) -> Result<Vec<SessionMessa
         let mut normalized = messages_from_parts(role, &parts, (row.1 > 0).then_some(row.1));
         if role == "assistant" {
             if let Some(model) = family_message_model(&message) {
-                super::attach_models(&mut normalized, vec![model]);
+                for normalized_message in &mut normalized {
+                    normalized_message
+                        .meta
+                        .get_or_insert_with(Default::default)
+                        .model = Some(model.clone());
+                }
             }
         }
         messages.extend(normalized);
@@ -316,19 +321,18 @@ fn session_to_meta(
         source_path: Some(source),
         resume_command: None,
         can_delete,
-        models: None,
     })
 }
 
 fn family_message_model(message: &Value) -> Option<String> {
     let nested = message.get("model").and_then(Value::as_object);
-    super::model(
-        nested
-            .and_then(|model| model.get("modelID"))
-            .or_else(|| message.get("modelID"))
-            .and_then(Value::as_str)
-            .map(str::to_string),
-    )
+    nested
+        .and_then(|model| model.get("modelID"))
+        .or_else(|| message.get("modelID"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|model| !model.is_empty() && !matches!(*model, "unknown" | "<synthetic>"))
+        .map(str::to_string)
 }
 
 fn first_user_text(conn: &rusqlite::Connection, session_id: &str) -> Option<String> {
@@ -555,14 +559,12 @@ mod tests {
         let source = sessions[0].source_path.as_deref().expect("source");
         let messages = load_database(source, "mimocode").expect("messages");
         assert_eq!(messages.len(), 3);
-        assert!(messages.iter().any(|message| {
-            message.kind == crate::session_manager::SessionMessageKind::Reasoning
-                && message.content == "hidden"
-        }));
-        assert!(messages.iter().any(|message| {
-            message.kind == crate::session_manager::SessionMessageKind::Text
-                && message.content == "answer"
-        }));
+        assert!(messages.iter().any(|message| message.blocks.iter().any(|block| {
+            matches!(block, crate::session_manager::model::SessionBlock::Thinking { text, .. } if text == "hidden")
+        })));
+        assert!(messages.iter().any(|message| message.blocks.iter().any(|block| {
+            matches!(block, crate::session_manager::model::SessionBlock::Text { text, .. } if text == "answer")
+        })));
     }
 
     #[test]

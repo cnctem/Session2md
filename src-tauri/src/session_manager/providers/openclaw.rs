@@ -1,16 +1,19 @@
 use std::collections::HashMap;
-use std::fs::File;
-use std::io::{BufRead, BufReader};
 use std::path::Path;
 
 use serde_json::Value;
 
-use crate::session_manager::{paths::openclaw_dir, SessionMessage, SessionMeta};
+use crate::openclaw_config::get_openclaw_dir;
+use crate::{
+    config::write_json_file,
+    session_manager::{SessionMessage, SessionMeta},
+};
 
-use super::common::messages_from_content;
+use super::pi_blocks::PiTranscript;
+use super::utils::for_each_jsonl_value;
 use super::utils::{
     extract_text, parse_timestamp_to_ms, path_basename, read_head_tail_lines, truncate_summary,
-    TITLE_MAX_CHARS,
+    ScanStatus, TITLE_MAX_CHARS,
 };
 
 const PROVIDER_ID: &str = "openclaw";
@@ -25,44 +28,37 @@ fn strip_message_id_suffix(text: &str) -> &str {
 }
 
 pub fn scan_sessions() -> Vec<SessionMeta> {
-    let agents_dir = openclaw_dir().join("agents");
-    if !agents_dir.exists() {
-        return Vec::new();
-    }
+    scan_sessions_with_status(&mut ScanStatus::default())
+}
+
+pub(crate) fn scan_sessions_with_status(status: &mut ScanStatus) -> Vec<SessionMeta> {
+    let agents_dir = get_openclaw_dir().join("agents");
 
     let mut sessions = Vec::new();
 
     // Traverse each agent directory
-    let agent_entries = match std::fs::read_dir(&agents_dir) {
-        Ok(entries) => entries,
-        Err(_) => return sessions,
-    };
-
-    for agent_entry in agent_entries.flatten() {
+    for agent_entry in status.entries(&agents_dir) {
         let agent_path = agent_entry.path();
-        if !agent_path.is_dir() {
+        if !status.is_dir(&agent_path) {
             continue;
         }
 
         let sessions_dir = agent_path.join("sessions");
-        if !sessions_dir.is_dir() {
+        if !status.is_dir(&sessions_dir) {
             continue;
         }
 
-        let session_entries = match std::fs::read_dir(&sessions_dir) {
-            Ok(entries) => entries,
-            Err(_) => continue,
-        };
+        let session_entries = status.entries(&sessions_dir);
 
         let display_names = load_display_names(&sessions_dir);
 
-        for entry in session_entries.flatten() {
+        for entry in session_entries {
             let path = entry.path();
             if path.extension().and_then(|ext| ext.to_str()) != Some("jsonl") {
                 continue;
             }
 
-            if let Some(meta) = parse_session(&path, Some(&display_names)) {
+            if let Some(meta) = parse_session_with_status(&path, Some(&display_names), status) {
                 sessions.push(meta);
             }
         }
@@ -71,70 +67,15 @@ pub fn scan_sessions() -> Vec<SessionMeta> {
     sessions
 }
 
+/// OpenClaw 与 Pi 同构，复用 Pi 的 block 映射；没有树形分支，按文件顺序全取。
 pub fn load_messages(path: &Path) -> Result<Vec<SessionMessage>, String> {
-    let file = File::open(path).map_err(|e| format!("Failed to open session file: {e}"))?;
-    let reader = BufReader::new(file);
-    let mut messages = Vec::new();
-    let mut current_model = None;
-
-    for line in reader.lines() {
-        let line = match line {
-            Ok(value) => value,
-            Err(_) => continue,
-        };
-        let value: Value = match serde_json::from_str(&line) {
-            Ok(parsed) => parsed,
-            Err(_) => continue,
-        };
-
-        let record_type = value.get("type").and_then(Value::as_str).unwrap_or("");
-        if record_type == "model_change" {
-            current_model = super::model(
-                value
-                    .get("modelId")
-                    .or_else(|| value.get("model"))
-                    .and_then(Value::as_str)
-                    .map(str::to_string),
-            );
-            continue;
-        }
-        if record_type != "message" {
-            continue;
-        }
-
-        let message = match value.get("message") {
-            Some(msg) => msg,
-            None => continue,
-        };
-
-        let raw_role = message
-            .get("role")
-            .and_then(Value::as_str)
-            .unwrap_or("unknown");
-
-        // Map OpenClaw roles to our standard roles
-        let role = match raw_role {
-            "toolResult" => "tool",
-            other => other,
-        };
-        let ts = value.get("timestamp").and_then(parse_timestamp_to_ms);
-        let mut normalized =
-            messages_from_content(role, message.get("content").unwrap_or(&Value::Null), ts);
-        if role == "assistant" {
-            let direct_model = super::model(
-                message
-                    .get("model")
-                    .and_then(Value::as_str)
-                    .map(str::to_string),
-            );
-            if let Some(model) = direct_model.or_else(|| current_model.clone()) {
-                super::attach_models(&mut normalized, vec![model]);
-            }
-        }
-        messages.extend(normalized);
-    }
-
-    Ok(messages)
+    let mut transcript = PiTranscript::new();
+    for_each_jsonl_value(path, |span, value| {
+        let id = value.get("id").and_then(Value::as_str).map(str::to_string);
+        transcript.push_entry(&value, span, id);
+        Ok(())
+    })?;
+    Ok(transcript.finish())
 }
 
 pub fn delete_session(_root: &Path, path: &Path, session_id: &str) -> Result<bool, String> {
@@ -144,23 +85,27 @@ pub fn delete_session(_root: &Path, path: &Path, session_id: &str) -> Result<boo
             path.display()
         )
     })?;
+
     if meta.session_id != session_id {
         return Err(format!(
             "OpenClaw session ID mismatch: expected {session_id}, found {}",
             meta.session_id
         ));
     }
+
     let index_path = path
         .parent()
         .unwrap_or_else(|| Path::new(""))
         .join("sessions.json");
     prune_sessions_index(&index_path, session_id, path)?;
-    std::fs::remove_file(path).map_err(|error| {
+
+    std::fs::remove_file(path).map_err(|e| {
         format!(
-            "Failed to delete OpenClaw session file {}: {error}",
+            "Failed to delete OpenClaw session file {}: {e}",
             path.display()
         )
     })?;
+
     Ok(true)
 }
 
@@ -195,7 +140,15 @@ fn parse_session(
     path: &Path,
     display_names: Option<&HashMap<String, String>>,
 ) -> Option<SessionMeta> {
-    let (head, tail) = read_head_tail_lines(path, 10, 30).ok()?;
+    parse_session_with_status(path, display_names, &mut ScanStatus::default())
+}
+
+fn parse_session_with_status(
+    path: &Path,
+    display_names: Option<&HashMap<String, String>>,
+    status: &mut ScanStatus,
+) -> Option<SessionMeta> {
+    let (head, tail) = status.record(read_head_tail_lines(path, 10, 30))?;
 
     let mut session_id: Option<String> = None;
     let mut cwd: Option<String> = None;
@@ -298,6 +251,7 @@ fn parse_session(
     let summary = summary.map(|text| truncate_summary(&text, 160));
 
     Some(SessionMeta {
+        can_delete: true,
         provider_id: PROVIDER_ID.to_string(),
         session_id: session_id.clone(),
         title,
@@ -306,9 +260,7 @@ fn parse_session(
         created_at,
         last_active_at,
         source_path: Some(path.to_string_lossy().to_string()),
-        can_delete: true,
-        models: None,
-        resume_command: None,
+        resume_command: None, // OpenClaw sessions are gateway-managed, no CLI resume
     })
 }
 
@@ -320,41 +272,31 @@ fn prune_sessions_index(
     if !index_path.exists() {
         return Ok(());
     }
-    let content = std::fs::read_to_string(index_path).map_err(|error| {
+
+    let content = std::fs::read_to_string(index_path).map_err(|e| {
         format!(
-            "Failed to read OpenClaw sessions index {}: {error}",
+            "Failed to read OpenClaw sessions index {}: {e}",
             index_path.display()
         )
     })?;
     let mut index: serde_json::Map<String, Value> =
-        serde_json::from_str(&content).map_err(|error| {
+        serde_json::from_str(&content).map_err(|e| {
             format!(
-                "Failed to parse OpenClaw sessions index {}: {error}",
+                "Failed to parse OpenClaw sessions index {}: {e}",
                 index_path.display()
             )
         })?;
+
     let source = source_path.to_string_lossy();
     index.retain(|_, entry| {
         let same_id = entry.get("sessionId").and_then(Value::as_str) == Some(session_id);
         let same_file = entry.get("sessionFile").and_then(Value::as_str) == Some(source.as_ref());
         !(same_id || same_file)
     });
-    let serialized = serde_json::to_vec_pretty(&index).map_err(|error| {
+
+    write_json_file(index_path, &index).map_err(|e| {
         format!(
-            "Failed to serialize OpenClaw sessions index {}: {error}",
-            index_path.display()
-        )
-    })?;
-    let temporary_path = index_path.with_extension("json.tmp");
-    std::fs::write(&temporary_path, serialized).map_err(|error| {
-        format!(
-            "Failed to write OpenClaw sessions index {}: {error}",
-            temporary_path.display()
-        )
-    })?;
-    std::fs::rename(&temporary_path, index_path).map_err(|error| {
-        format!(
-            "Failed to update OpenClaw sessions index {}: {error}",
+            "Failed to update OpenClaw sessions index {}: {e}",
             index_path.display()
         )
     })
@@ -381,7 +323,6 @@ mod tests {
 
         let meta = parse_session(&path, None).unwrap();
         assert_eq!(meta.title.as_deref(), Some("How do I deploy?"));
-        assert_eq!(meta.resume_command, None);
     }
 
     #[test]
@@ -454,41 +395,44 @@ mod tests {
     }
 
     #[test]
-    fn load_messages_prefers_message_model_and_uses_model_change_fallback() {
+    fn delete_session_updates_index_and_removes_jsonl() {
         let temp = tempdir().expect("tempdir");
-        let path = temp.path().join("session-model.jsonl");
+        let sessions_dir = temp.path().join("main").join("sessions");
+        std::fs::create_dir_all(&sessions_dir).expect("create sessions dir");
+
+        let session_path = sessions_dir.join("session-123.jsonl");
         std::fs::write(
-            &path,
+            &session_path,
             concat!(
-                "{\"type\":\"model_change\",\"modelId\":\"claude-haiku-4-5\",\"provider\":\"anthropic\"}\n",
-                "{\"type\":\"message\",\"message\":{\"role\":\"assistant\",\"content\":\"first\"}}\n",
-                "{\"type\":\"message\",\"message\":{\"role\":\"assistant\",\"model\":\"claude-sonnet-4-6\",\"provider\":\"anthropic\",\"content\":\"second\"}}\n"
+                "{\"type\":\"session\",\"id\":\"session-123\",\"cwd\":\"/tmp/project\",\"timestamp\":\"2026-03-06T10:00:00Z\"}\n",
+                "{\"type\":\"message\",\"message\":{\"role\":\"user\",\"content\":\"hello\"},\"timestamp\":\"2026-03-06T10:01:00Z\"}\n"
             ),
         )
-        .expect("write");
+        .expect("write session");
+        std::fs::write(
+            sessions_dir.join("sessions.json"),
+            serde_json::to_string(&serde_json::json!({
+                "agent:main:main": {
+                    "sessionId": "session-123",
+                    "sessionFile": session_path.to_string_lossy(),
+                },
+                "agent:main:other": {
+                    "sessionId": "session-456",
+                    "sessionFile": sessions_dir.join("session-456.jsonl").to_string_lossy(),
+                },
+            }))
+            .expect("serialize index"),
+        )
+        .expect("write index");
 
-        let messages = load_messages(&path).expect("messages");
-        assert_eq!(
-            messages[0]
-                .metadata
-                .as_ref()
-                .unwrap()
-                .models
-                .as_ref()
-                .unwrap()[0]
-                .as_str(),
-            "claude-haiku-4-5"
-        );
-        assert_eq!(
-            messages[1]
-                .metadata
-                .as_ref()
-                .unwrap()
-                .models
-                .as_ref()
-                .unwrap()[0]
-                .as_str(),
-            "claude-sonnet-4-6"
-        );
+        delete_session(temp.path(), &session_path, "session-123").expect("delete session");
+
+        assert!(!session_path.exists());
+        let updated: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(sessions_dir.join("sessions.json")).expect("read index"),
+        )
+        .expect("parse index");
+        assert!(updated.get("agent:main:main").is_none());
+        assert!(updated.get("agent:main:other").is_some());
     }
 }

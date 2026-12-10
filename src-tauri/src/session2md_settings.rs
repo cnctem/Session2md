@@ -3,7 +3,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::PathBuf;
 
-pub const SESSION_PROVIDER_IDS: [&str; 27] = [
+#[cfg(test)]
+static TEST_DIRECTORY_OVERRIDES: std::sync::LazyLock<std::sync::Mutex<BTreeMap<String, PathBuf>>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(BTreeMap::new()));
+
+pub const SESSION_PROVIDER_IDS: [&str; 30] = [
     "codex",
     "claude",
     "gemini",
@@ -19,7 +23,10 @@ pub const SESSION_PROVIDER_IDS: [&str; 27] = [
     "qoder",
     "qwen",
     "workbuddy",
-    "antigravity",
+    "agy",
+    "codebuddy",
+    "copilot",
+    "omp",
     "cursor",
     "kilocode",
     "cline",
@@ -53,17 +60,14 @@ pub struct Session2mdSettings {
     #[serde(default)]
     pub export_system: bool,
     #[serde(default)]
-    pub default_expand_thinking: bool,
-    #[serde(default)]
-    pub default_expand_tools: bool,
-    #[serde(default)]
-    pub default_expand_system: bool,
-    #[serde(default = "default_render_markdown")]
-    pub render_markdown: bool,
-    #[serde(default = "default_true")]
-    pub show_message_model: bool,
-    #[serde(default)]
     pub export_model: bool,
+    /// Index message bodies with SQLite FTS5 so content search works across
+    /// sessions. Stored under the Session2md config directory.
+    #[serde(default = "default_true")]
+    pub session_content_search_enabled: bool,
+    /// `session2md`（扁平 `## User` 分节）或 `reader`（按轮次/步骤）。
+    #[serde(default = "default_export_format")]
+    pub export_format: String,
 }
 
 impl Default for Session2mdSettings {
@@ -77,12 +81,9 @@ impl Default for Session2mdSettings {
             export_tool_inputs: false,
             export_tool_outputs: false,
             export_system: false,
-            default_expand_thinking: false,
-            default_expand_tools: false,
-            default_expand_system: false,
-            render_markdown: true,
-            show_message_model: true,
             export_model: false,
+            session_content_search_enabled: true,
+            export_format: default_export_format(),
         }
     }
 }
@@ -93,6 +94,10 @@ fn default_prompt_before_export() -> bool {
 
 fn default_render_markdown() -> bool {
     true
+}
+
+fn default_export_format() -> String {
+    "session2md".to_string()
 }
 
 fn default_true() -> bool {
@@ -110,12 +115,9 @@ pub struct Session2mdSettingsSnapshot {
     pub export_tool_inputs: bool,
     pub export_tool_outputs: bool,
     pub export_system: bool,
-    pub default_expand_thinking: bool,
-    pub default_expand_tools: bool,
-    pub default_expand_system: bool,
-    pub render_markdown: bool,
-    pub show_message_model: bool,
     pub export_model: bool,
+    pub session_content_search_enabled: bool,
+    pub export_format: String,
     pub resolved_directories: BTreeMap<String, String>,
 }
 
@@ -161,11 +163,38 @@ pub fn get_settings_snapshot() -> Result<Session2mdSettingsSnapshot, String> {
 }
 
 pub fn directory_override(directory_id: &str) -> Option<PathBuf> {
+    #[cfg(test)]
+    if let Some(path) = TEST_DIRECTORY_OVERRIDES
+        .lock()
+        .expect("lock test directory overrides")
+        .get(directory_id)
+        .cloned()
+    {
+        return Some(path);
+    }
     load_settings()
         .ok()?
         .directory_overrides
         .get(directory_id)
         .map(|value| resolve_user_path(value))
+}
+
+/// Test-only directory override. Keeps provider roots inside a temp directory
+/// without writing the user's settings file; callers must clear it afterwards
+/// (tests using it are `#[serial]`).
+#[cfg(test)]
+pub(crate) fn set_test_directory_override(directory_id: &str, path: Option<PathBuf>) {
+    let mut overrides = TEST_DIRECTORY_OVERRIDES
+        .lock()
+        .expect("lock test directory overrides");
+    match path {
+        Some(path) => {
+            overrides.insert(directory_id.to_string(), path);
+        }
+        None => {
+            overrides.remove(directory_id);
+        }
+    }
 }
 
 fn snapshot_from(settings: Session2mdSettings) -> Session2mdSettingsSnapshot {
@@ -178,12 +207,9 @@ fn snapshot_from(settings: Session2mdSettings) -> Session2mdSettingsSnapshot {
         export_tool_inputs: settings.export_tool_inputs,
         export_tool_outputs: settings.export_tool_outputs,
         export_system: settings.export_system,
-        default_expand_thinking: settings.default_expand_thinking,
-        default_expand_tools: settings.default_expand_tools,
-        default_expand_system: settings.default_expand_system,
-        render_markdown: settings.render_markdown,
-        show_message_model: settings.show_message_model,
         export_model: settings.export_model,
+        session_content_search_enabled: settings.session_content_search_enabled,
+        export_format: settings.export_format,
         resolved_directories: crate::session_manager::paths::resolved_directories(),
     }
 }
@@ -208,10 +234,15 @@ fn normalize_settings(settings: &mut Session2mdSettings) {
 }
 
 fn settings_path() -> PathBuf {
+    settings_dir().join("settings.json")
+}
+
+/// Session2md's own config directory (`~/Library/Application Support/session2md`
+/// on macOS, `%APPDATA%/session2md` on Windows, `~/.config/session2md` on Linux).
+pub(crate) fn settings_dir() -> PathBuf {
     dirs::config_dir()
         .unwrap_or_else(|| home_dir().join(".config"))
         .join("session2md")
-        .join("settings.json")
 }
 
 fn home_dir() -> PathBuf {
@@ -288,20 +319,20 @@ mod tests {
         assert!(!settings.export_tool_inputs);
         assert!(!settings.export_tool_outputs);
         assert!(!settings.export_system);
-        assert!(!settings.default_expand_thinking);
-        assert!(!settings.default_expand_tools);
-        assert!(!settings.default_expand_system);
-        assert!(settings.render_markdown);
-        assert!(settings.show_message_model);
         assert!(!settings.export_model);
+        assert!(settings.session_content_search_enabled);
+        assert_eq!(settings.export_format, "session2md");
     }
 
     #[test]
-    fn explicit_markdown_rendering_setting_is_preserved() {
-        let settings: Session2mdSettings =
-            serde_json::from_str(r#"{"renderMarkdown":false}"#).expect("settings");
+    fn explicit_search_and_export_format_settings_are_preserved() {
+        let settings: Session2mdSettings = serde_json::from_str(
+            r#"{"sessionContentSearchEnabled":false,"exportFormat":"reader"}"#,
+        )
+        .expect("settings");
 
-        assert!(!settings.render_markdown);
+        assert!(!settings.session_content_search_enabled);
+        assert_eq!(settings.export_format, "reader");
     }
 
     #[test]

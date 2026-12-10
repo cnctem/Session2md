@@ -1,108 +1,101 @@
-import { ChevronRight, Clock } from "lucide-react";
+import { Check } from "lucide-react";
 import { useTranslation } from "react-i18next";
+
 import { Checkbox } from "@/components/ui/checkbox";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import type { SessionMeta } from "@/types";
+
+import { SessionProviderIcon } from "./SessionProviderIcon";
 import {
   formatRelativeTime,
   formatSessionTitle,
+  getBaseName,
   getProviderLabel,
-  getSessionKey,
-  highlightText,
 } from "./utils";
-import { SessionProviderIcon } from "./SessionProviderIcon";
+
+export const sessionMenuItemClass = "h-8 rounded-control px-2.5 text-body";
 
 interface SessionItemProps {
   session: SessionMeta;
-  isSelected: boolean;
+  active: boolean;
   selectionMode: boolean;
-  isChecked: boolean;
-  isCheckDisabled?: boolean;
-  searchQuery?: string;
-  onSelect: (key: string) => void;
-  onToggleChecked: (checked: boolean) => void;
+  checked: boolean;
+  onSelect: () => void;
+  onToggleChecked: () => void;
 }
 
 export function SessionItem({
   session,
-  isSelected,
+  active,
   selectionMode,
-  isChecked,
-  isCheckDisabled = false,
-  searchQuery,
+  checked,
   onSelect,
   onToggleChecked,
 }: SessionItemProps) {
   const { t } = useTranslation();
   const title = formatSessionTitle(session);
-  const lastActive = session.lastActiveAt || session.createdAt || undefined;
-  const sessionKey = getSessionKey(session);
+  const provider = getProviderLabel(session.providerId, t);
+  const directory = session.projectDir
+    ? getBaseName(session.projectDir)
+    : t("sessionManager.unknownDirectory", {
+        defaultValue: "Unknown directory",
+      });
 
   return (
     <div
+      role="button"
+      tabIndex={0}
+      aria-current={active ? "true" : undefined}
+      onClick={() => (selectionMode ? onToggleChecked() : onSelect())}
+      onKeyDown={(event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          if (selectionMode) onToggleChecked();
+          else onSelect();
+        }
+      }}
       className={cn(
-        "flex items-start gap-2 rounded-lg px-3 py-2.5 transition-all group",
-        isSelected
-          ? "bg-primary/10 border border-primary/30"
-          : "hover:bg-muted/60 border border-transparent",
+        "group flex cursor-pointer items-start gap-2.5 rounded-panel border px-3 py-2.5 text-start transition-colors",
+        active
+          ? "border-border-strong bg-selected"
+          : "border-transparent hover:bg-subtle",
       )}
     >
-      {selectionMode && (
-        <div className="shrink-0 pt-0.5">
-          <Checkbox
-            checked={isChecked}
-            disabled={isCheckDisabled}
-            aria-label={t("sessionManager.selectForBatch", {
-              defaultValue: "选择会话",
-            })}
-            onCheckedChange={(checked) => onToggleChecked(Boolean(checked))}
-          />
-        </div>
+      {selectionMode ? (
+        <span
+          className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center"
+          onClick={(event) => event.stopPropagation()}
+        >
+          <Checkbox checked={checked} onCheckedChange={onToggleChecked} />
+        </span>
+      ) : (
+        <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center">
+          <SessionProviderIcon providerId={session.providerId} size={18} />
+        </span>
       )}
-      <button
-        type="button"
-        onClick={() => onSelect(sessionKey)}
-        className="min-w-0 flex-1 text-left"
-      >
-        <div className="flex items-center gap-2 mb-1">
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <span className="shrink-0">
-                <SessionProviderIcon
-                  providerId={session.providerId}
-                  size={18}
-                />
-              </span>
-            </TooltipTrigger>
-            <TooltipContent>
-              {getProviderLabel(session.providerId, t)}
-            </TooltipContent>
-          </Tooltip>
-          <span className="text-sm font-medium line-clamp-2 flex-1">
-            {searchQuery ? highlightText(title, searchQuery) : title}
-          </span>
-          <ChevronRight
-            className={cn(
-              "size-4 text-muted-foreground/50 shrink-0 transition-transform",
-              isSelected && "text-primary rotate-90",
-            )}
-          />
-        </div>
 
-        <div className="flex items-center gap-1 text-[11px] text-muted-foreground">
-          <Clock className="size-3" />
-          <span>
-            {lastActive
-              ? formatRelativeTime(lastActive, t)
-              : t("common.unknown")}
+      <span className="min-w-0 flex-1">
+        <span className="flex items-baseline gap-2">
+          <span className="truncate text-body font-medium text-fg-1">
+            {title}
           </span>
-        </div>
-      </button>
+          <span className="ms-auto shrink-0 text-badge text-fg-3">
+            {formatRelativeTime(session.lastActiveAt ?? session.createdAt, t)}
+          </span>
+        </span>
+        <span className="mt-0.5 flex items-center gap-1.5 text-caption text-fg-3">
+          <span className="shrink-0">{provider}</span>
+          <span aria-hidden="true">·</span>
+          <span className="truncate">{directory}</span>
+        </span>
+      </span>
+
+      {active && !selectionMode && (
+        <Check
+          className="mt-1 h-3.5 w-3.5 shrink-0 text-action-text"
+          strokeWidth={2}
+        />
+      )}
     </div>
   );
 }

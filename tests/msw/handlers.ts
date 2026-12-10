@@ -5,7 +5,8 @@ import {
   getSessionMessages,
   listSessions,
   saveSession2mdSettings,
-  searchSessions,
+  searchSessionContent,
+  sessionIndexStatus,
 } from "./state";
 
 const TAURI_ENDPOINT = "http://tauri.local";
@@ -47,18 +48,60 @@ export const handlers = [
     return success(getSessionMessages(providerId, sourcePath));
   }),
 
-  http.post(`${TAURI_ENDPOINT}/search_sessions`, async ({ request }) => {
-    const { request: searchRequest } = await withJson<{
-      request: Parameters<typeof searchSessions>[0];
-    }>(request);
-    return success(searchSessions(searchRequest));
-  }),
+  http.post(`${TAURI_ENDPOINT}/stream_session_messages`, () => success(null)),
+
+  http.post(`${TAURI_ENDPOINT}/sync_session_index`, () =>
+    success(sessionIndexStatus()),
+  ),
+
+  http.post(`${TAURI_ENDPOINT}/cancel_session_content_search`, () =>
+    success(null),
+  ),
+
+  http.post(
+    `${TAURI_ENDPOINT}/search_session_content`,
+    async ({ request }) => {
+      const { query, providerIds } = await withJson<{
+        query?: string;
+        providerIds?: string[];
+      }>(request);
+      return success(searchSessionContent(query ?? "", providerIds));
+    },
+  ),
+
+  http.post(`${TAURI_ENDPOINT}/clear_session_index`, () => success(true)),
+
+  http.post(`${TAURI_ENDPOINT}/get_session_block_content`, () =>
+    success({ text: "", totalLen: 0, truncated: false }),
+  ),
+
+  http.post(`${TAURI_ENDPOINT}/get_session_image`, () =>
+    new HttpResponse(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), {
+      headers: { "Content-Type": "application/octet-stream" },
+    }),
+  ),
+
+  http.post(`${TAURI_ENDPOINT}/export_session_markdown`, () =>
+    success("/tmp/session.md"),
+  ),
+
+  http.post(`${TAURI_ENDPOINT}/reveal_session_path`, () => success(true)),
 
   http.post(`${TAURI_ENDPOINT}/open_external_url`, () => success(true)),
 
   http.post(`${TAURI_ENDPOINT}/open_local_path`, async ({ request }) => {
     const { path } = await withJson<{ path: string }>(request);
     return success(path);
+  }),
+
+  http.post(`${TAURI_ENDPOINT}/read_local_image`, async ({ request }) => {
+    const { path } = await withJson<{ path: string }>(request);
+    return success({
+      path,
+      mime: "image/png",
+      dataUrl:
+        "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+    });
   }),
 
   http.post(`${TAURI_ENDPOINT}/delete_session`, async ({ request }) => {

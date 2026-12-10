@@ -90,7 +90,6 @@ fn scan_database(path: &Path) -> Result<Vec<SessionMeta>, String> {
             source_path: Some(sqlite_source(path, id)),
             resume_command: None,
             can_delete: false,
-            models: None,
         });
     }
     Ok(sessions)
@@ -315,13 +314,11 @@ mod tests {
         let messages =
             load_messages(sessions[0].source_path.as_deref().expect("source")).expect("messages");
         assert_eq!(messages.len(), 3);
-        assert!(messages.iter().any(|message| {
-            message.kind == crate::session_manager::SessionMessageKind::Reasoning
-                && message.content == "hidden"
-        }));
-        assert!(messages.iter().any(|message| {
-            message.kind == crate::session_manager::SessionMessageKind::Text
-                && message.content == "answer"
-        }));
+        assert!(messages.iter().any(|message| message.blocks.iter().any(|block| {
+            matches!(block, crate::session_manager::model::SessionBlock::Thinking { text, .. } if text == "hidden")
+        })));
+        assert!(messages.iter().any(|message| message.blocks.iter().any(|block| {
+            matches!(block, crate::session_manager::model::SessionBlock::Text { text, .. } if text == "answer")
+        })));
     }
 }

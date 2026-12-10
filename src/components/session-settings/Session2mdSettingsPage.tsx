@@ -4,10 +4,10 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   Brain,
   Cpu,
-  FileCode2,
   FileQuestion,
   FileText,
   FolderSearch,
+  Search,
   Loader2,
   MessageSquareText,
   TerminalSquare,
@@ -24,6 +24,13 @@ import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ToggleRow } from "@/components/ui/toggle-row";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import {
   Tooltip,
   TooltipContent,
@@ -73,12 +80,9 @@ const buildSettingsPayload = (
   exportToolInputs: settings.exportToolInputs,
   exportToolOutputs: settings.exportToolOutputs,
   exportSystem: settings.exportSystem,
-  defaultExpandThinking: settings.defaultExpandThinking,
-  defaultExpandTools: settings.defaultExpandTools,
-  defaultExpandSystem: settings.defaultExpandSystem,
-  renderMarkdown: settings.renderMarkdown,
-  showMessageModel: settings.showMessageModel,
   exportModel: settings.exportModel,
+  sessionContentSearchEnabled: settings.sessionContentSearchEnabled,
+  exportFormat: settings.exportFormat,
   ...overrides,
 });
 
@@ -257,44 +261,35 @@ export function Session2mdSettingsPage({
     }
   };
 
-  const saveDefaultExpansionOption = async (
-    key: "defaultExpandThinking" | "defaultExpandTools" | "defaultExpandSystem",
-    value: boolean,
-  ) => {
+  const saveContentSearchEnabled = async (value: boolean) => {
     if (!settings) return;
-
     const previousSettings = settings;
-    const nextSettings = { ...settings, [key]: value };
+    const nextSettings = {
+      ...settings,
+      sessionContentSearchEnabled: value,
+    };
     queryClient.setQueryData(session2mdSettingsKey, nextSettings);
-
     try {
       await saveMutation.mutateAsync(buildSettingsPayload(nextSettings));
     } catch (error) {
       queryClient.setQueryData(session2mdSettingsKey, previousSettings);
       toast.error(
-        t("sessionSettings.defaultExpansion.saveFailed", {
-          error: String(error),
-        }),
+        t("sessionSettings.search.saveFailed", { error: String(error) }),
       );
     }
   };
 
-  const saveMessagePreviewOption = async (
-    key: "renderMarkdown" | "showMessageModel",
-    value: boolean,
-  ) => {
+  const saveExportFormat = async (value: "session2md" | "reader") => {
     if (!settings) return;
-
     const previousSettings = settings;
-    const nextSettings = { ...settings, [key]: value };
+    const nextSettings = { ...settings, exportFormat: value };
     queryClient.setQueryData(session2mdSettingsKey, nextSettings);
-
     try {
       await saveMutation.mutateAsync(buildSettingsPayload(nextSettings));
     } catch (error) {
       queryClient.setQueryData(session2mdSettingsKey, previousSettings);
       toast.error(
-        t("sessionSettings.messagePreview.saveFailed", {
+        t("sessionSettings.exportContent.saveFailed", {
           error: String(error),
         }),
       );
@@ -371,86 +366,29 @@ export function Session2mdSettingsPage({
               <section className="space-y-5">
                 <header className="space-y-1">
                   <h2 className="text-base font-semibold">
-                    {t("sessionSettings.messagePreview.title")}
+                    {t("sessionSettings.search.title", {
+                      defaultValue: "会话搜索",
+                    })}
                   </h2>
                   <p className="text-sm text-muted-foreground">
-                    {t("sessionSettings.messagePreview.description")}
+                    {t("sessionSettings.search.description", {
+                      defaultValue:
+                        "正文搜索使用本地索引，索引保存在 Session2md 配置目录。",
+                    })}
                   </p>
                 </header>
-
                 <ToggleRow
-                  icon={<FileCode2 className="size-4 text-cyan-500" />}
-                  title={t(
-                    "sessionSettings.messagePreview.renderMarkdown.label",
-                  )}
-                  description={t(
-                    "sessionSettings.messagePreview.renderMarkdown.description",
-                  )}
-                  checked={settings.renderMarkdown}
+                  icon={<Search className="size-4 text-cyan-500" />}
+                  title={t("sessionSettings.search.body.label", {
+                    defaultValue: "搜索消息正文",
+                  })}
+                  description={t("sessionSettings.search.body.description", {
+                    defaultValue:
+                      "建立 SQLite FTS5 索引，可按正文关键词搜索所有会话；关闭后删除索引。",
+                  })}
+                  checked={settings.sessionContentSearchEnabled}
                   onCheckedChange={(value) =>
-                    void saveMessagePreviewOption("renderMarkdown", value)
-                  }
-                  disabled={saveMutation.isPending}
-                />
-                <ToggleRow
-                  icon={<Brain className="size-4 text-blue-500" />}
-                  title={t(
-                    "sessionSettings.defaultExpansion.expandThinking.label",
-                  )}
-                  description={t(
-                    "sessionSettings.defaultExpansion.expandThinking.description",
-                  )}
-                  checked={settings.defaultExpandThinking}
-                  onCheckedChange={(value) =>
-                    void saveDefaultExpansionOption(
-                      "defaultExpandThinking",
-                      value,
-                    )
-                  }
-                  disabled={saveMutation.isPending}
-                />
-                <ToggleRow
-                  icon={<TerminalSquare className="size-4 text-green-500" />}
-                  title={t(
-                    "sessionSettings.defaultExpansion.expandTools.label",
-                  )}
-                  description={t(
-                    "sessionSettings.defaultExpansion.expandTools.description",
-                  )}
-                  checked={settings.defaultExpandTools}
-                  onCheckedChange={(value) =>
-                    void saveDefaultExpansionOption("defaultExpandTools", value)
-                  }
-                  disabled={saveMutation.isPending}
-                />
-                <ToggleRow
-                  icon={<MessageSquareText className="size-4 text-amber-500" />}
-                  title={t(
-                    "sessionSettings.defaultExpansion.expandSystem.label",
-                  )}
-                  description={t(
-                    "sessionSettings.defaultExpansion.expandSystem.description",
-                  )}
-                  checked={settings.defaultExpandSystem}
-                  onCheckedChange={(value) =>
-                    void saveDefaultExpansionOption(
-                      "defaultExpandSystem",
-                      value,
-                    )
-                  }
-                  disabled={saveMutation.isPending}
-                />
-                <ToggleRow
-                  icon={<Cpu className="size-4 text-blue-500" />}
-                  title={t(
-                    "sessionSettings.messagePreview.showMessageModel.label",
-                  )}
-                  description={t(
-                    "sessionSettings.messagePreview.showMessageModel.description",
-                  )}
-                  checked={settings.showMessageModel}
-                  onCheckedChange={(value) =>
-                    void saveMessagePreviewOption("showMessageModel", value)
+                    void saveContentSearchEnabled(value)
                   }
                   disabled={saveMutation.isPending}
                 />
@@ -465,6 +403,40 @@ export function Session2mdSettingsPage({
                     {t("sessionSettings.exportContent.description")}
                   </p>
                 </header>
+
+                <div className="flex items-center justify-between gap-4">
+                  <div className="space-y-0.5">
+                    <div className="text-sm font-medium">
+                      {t("sessionSettings.exportContent.format.label", {
+                        defaultValue: "导出格式",
+                      })}
+                    </div>
+                    <p className="text-xs text-muted-foreground">
+                      {t("sessionSettings.exportContent.format.description", {
+                        defaultValue:
+                          "Session2md 使用扁平对话格式；阅读器格式按轮次和步骤组织。",
+                      })}
+                    </p>
+                  </div>
+                  <Select
+                    value={settings.exportFormat}
+                    onValueChange={(value) =>
+                      void saveExportFormat(value as "session2md" | "reader")
+                    }
+                  >
+                    <SelectTrigger className="w-[190px]">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="session2md">Session2md</SelectItem>
+                      <SelectItem value="reader">
+                        {t("sessionSettings.exportContent.format.reader", {
+                          defaultValue: "阅读器",
+                        })}
+                      </SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
 
                 <div className="space-y-3">
                   <ToggleRow

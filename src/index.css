@@ -296,3 +296,111 @@ input[type="password"]::-ms-clear {
     flex: 1 1 0%;
   }
 }
+
+/* v7 design tokens used by the ported session reader. They are additive: the
+   rest of the app keeps using the original shadcn variables above. */
+@layer base {
+  :root {
+    --bg-app: #ffffff;
+    --bg-sidebar: #f5f5f7;
+    --bg-subtle: #efeff2;
+    --bg-selected: #e4e4ea;
+    --bg-card: #ffffff;
+    --border-strong: #cfcfd6;
+    --text-1: #18181b;
+    --text-2: #52525b;
+    --text-3: #65656e;
+    --action-bg: #f97316;
+    --action-fg: #ffffff;
+    --action-hover: #ea620a;
+    --action-text: #c2410c;
+    --action-soft: #fff1e6;
+    --inverse-bg: #18181b;
+    --inverse-fg: #ffffff;
+    --inverse-hover: #2e2e33;
+    --overlay: rgba(9, 9, 11, 0.36);
+    --control-off: #888890;
+    --success: #16a34a;
+    --success-text: #007634;
+    --success-soft: #e8f7ee;
+    --warning: #d97706;
+    --warning-text: #a64a00;
+    --warning-soft: #fef3c7;
+    --danger: #dc2626;
+    --danger-text: #b91c1c;
+    --danger-soft: #fee2e2;
+    --agent-claude: #c2613f;
+    --agent-codex: #3f3f46;
+    --agent-gemini: #3367d6;
+    --agent-opencode: #0f766e;
+    --agent-pi: #7c3aed;
+    --agent-generic: var(--text-2);
+    --diff-add-bg: var(--success-soft);
+    --diff-del-bg: var(--danger-soft);
+    --shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.06);
+    --shadow-md:
+      0 4px 12px rgba(16, 24, 40, 0.08), 0 1px 3px rgba(16, 24, 40, 0.06);
+    --shadow-lg:
+      0 20px 40px rgba(16, 24, 40, 0.16), 0 4px 12px rgba(16, 24, 40, 0.08);
+
+    --fs-badge: 11px;
+    --lh-badge: 16px;
+    --fs-caption: 12px;
+    --lh-caption: 18px;
+    --fs-body: 13px;
+    --lh-body: 20px;
+    --fs-strong: 14px;
+    --lh-strong: 20px;
+    --fs-section: 15px;
+    --lh-section: 22px;
+    --fs-title: 16px;
+    --lh-title: 24px;
+    --fs-page: 18px;
+    --lh-page: 26px;
+    --h-control: 32px;
+    --h-control-sm: 28px;
+  }
+
+  .dark {
+    --bg-app: #1c1c1e;
+    --bg-sidebar: #161618;
+    --bg-subtle: #26262a;
+    --bg-selected: #313136;
+    --bg-card: #2e2e33;
+    --border-strong: #4a4a52;
+    --text-1: #e4e4e7;
+    --text-2: #ababb3;
+    --text-3: #9a9aa2;
+    --action-bg: #ea580c;
+    --action-fg: #ffffff;
+    --action-hover: #f06d1f;
+    --action-text: #fb923c;
+    --action-soft: rgba(249, 115, 21, 0.12);
+    --inverse-bg: #f4f4f5;
+    --inverse-fg: #18181b;
+    --inverse-hover: #e4e4e7;
+    --overlay: rgba(0, 0, 0, 0.55);
+    --control-off: #6f6f77;
+    --success: #4ade80;
+    --success-text: #4ade80;
+    --success-soft: #0f2b1a;
+    --warning: #fbbf24;
+    --warning-text: #fcd34d;
+    --warning-soft: #33260a;
+    --danger: #f87171;
+    --danger-text: #fca5a5;
+    --danger-soft: #3a1414;
+    --agent-claude: #e08a6a;
+    --agent-codex: #d4d4d8;
+    --agent-gemini: #8ab4f8;
+    --agent-opencode: #5eead4;
+    --agent-pi: #c4b5fd;
+    --agent-generic: var(--text-2);
+    --diff-add-bg: var(--success-soft);
+    --diff-del-bg: var(--danger-soft);
+    --shadow-sm:
+      0 0 0 1px rgba(255, 255, 255, 0.08), 0 1px 2px rgba(0, 0, 0, 0.4);
+    --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.45), 0 1px 3px rgba(0, 0, 0, 0.4);
+    --shadow-lg: 0 20px 40px rgba(0, 0, 0, 0.5), 0 4px 12px rgba(0, 0, 0, 0.4);
+  }
+}

@@ -1,51 +1,41 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import {
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useTranslation } from "react-i18next";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { listen } from "@tauri-apps/api/event";
 import {
-  ChevronDown,
-  ChevronRight,
-  ChevronsDownUp,
-  Copy,
-  Cpu,
-  Download,
-  FileText,
+  CheckSquare,
   FolderOpen,
-  List,
-  ListTree,
   RefreshCw,
   Search,
-  SlidersHorizontal,
-  Clock,
-  CheckSquare,
+  Settings2,
   Trash2,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
-import {
-  observeElementRect,
-  useVirtualizer,
-  type Rect,
-  type Virtualizer,
-} from "@tanstack/react-virtual";
-import { useSessionSearch } from "@/hooks/useSessionSearch";
-import {
-  useSessionAdvancedSearchMutation,
-  useSessionMessagesQuery,
-  useSessionsQuery,
-} from "@/lib/query/sessions";
-import { useSession2mdSettingsQuery } from "@/lib/query/session2mdSettings";
-import { sessionsApi } from "@/lib/api/sessions";
-import { localFilesApi } from "@/lib/api/localFiles";
-import { extractErrorMessage } from "@/utils/errorUtils";
-import { generateUUID } from "@/utils/uuid";
+
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
-import { Badge } from "@/components/ui/badge";
-import { Checkbox } from "@/components/ui/checkbox";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { ConfirmDialog } from "@/components/ConfirmDialog";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   Select,
   SelectContent,
@@ -53,191 +43,65 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
-import type {
-  SessionMeta,
-  SessionSearchHit,
-  SessionSearchProgress,
-  SessionSearchRequest,
-  SessionSearchResult,
-} from "@/types";
-import {
-  SESSION_PROVIDER_IDS,
-  type SessionProviderId,
-} from "@/lib/sessionProviders";
+import { useSession2mdSettingsQuery } from "@/lib/query/session2mdSettings";
+import { sessionsApi } from "@/lib/api";
+import { useSessionTranscript } from "@/lib/query/sessions";
+import { copyText } from "@/lib/clipboard";
+import { cn } from "@/lib/utils";
+import type { SessionContentHit, SessionMessage, SessionMeta } from "@/types";
+
 import { SessionItem } from "./SessionItem";
+import { SessionReader } from "./reader/SessionReader";
+import { buildTurns, type SessionTurn } from "./reader/turns";
+import { transcriptToMarkdown } from "./reader/exportMarkdown";
+import { getAgentReaderStyle } from "./reader/agentStyles";
+import { useReaderT } from "./reader/i18n";
+import { SessionExportDialog } from "./SessionExportDialog";
 import {
-  AdvancedSessionSearchPanel,
-  type AdvancedSessionSearchHandle,
-} from "./AdvancedSessionSearchPanel";
-import { AdvancedSessionSearchResults } from "./AdvancedSessionSearchResults";
-import {
-  SessionExportDialog,
-  type SessionExportOptions,
-} from "./SessionExportDialog";
-import {
-  getSystemMessageRunBlockKey,
-  SessionMessageItem,
-  SystemMessageRun,
-} from "./SessionMessageItem";
-import { SessionProviderIcon } from "./SessionProviderIcon";
-import { SessionTocDialog, SessionTocSidebar } from "./SessionToc";
-import {
-  groupSessionMessages,
-  mergeModelLists,
-  type SessionMessageGroup,
-} from "./messageGroups";
-import {
-  extractCodexPromptPreview,
-  formatSessionGroupsMarkdown,
-  formatSessionMessagePreview,
+  SESSION_APP_IDS,
+  canDeleteSession,
   formatSessionTitle,
-  formatTimestamp,
-  getBaseName,
-  getSessionDirectoryGroupKey,
   getProviderLabel,
-  getSessionMarkdownFileName,
-  getSessionKey,
-  groupSessionsByProviderAndDirectory,
-  isInjectedUserMessage,
-  type SessionDirectoryGroup,
-  type SessionProviderGroup,
+  groupSessionsByProject,
+  groupSessionsByTime,
 } from "./utils";
 
-type ProviderFilter = "all" | SessionProviderId;
+const SESSION_QUERY_KEY = ["sessions"] as const;
+const GROUP_MODE_KEY = "session2md.sessionManager.groupMode";
 
-type SessionListViewMode = "flat" | "grouped";
+type GroupMode = "time" | "project";
+type DeleteTarget = Pick<
+  SessionMeta,
+  "providerId" | "sessionId" | "sourcePath" | "title"
+>;
 
-type SessionGroupExpansionState = {
-  expandedProviderIds: Set<string>;
-  expandedDirectoryKeys: Set<string>;
-};
-
-type GroupSelectionState = {
-  checked: boolean | "indeterminate";
-  isSelected: boolean;
-  selectedCount: number;
-  selectableCount: number;
-};
-
-type SessionListRow =
-  | {
-      kind: "provider";
-      key: string;
-      group: SessionProviderGroup;
-    }
-  | {
-      kind: "directory";
-      key: string;
-      directory: SessionDirectoryGroup;
-    }
-  | {
-      kind: "session";
-      key: string;
-      session: SessionMeta;
-      indent: number;
-    };
-
-type SessionDisplayRow =
-  | {
-      kind: "group";
-      key: string;
-      group: SessionMessageGroup;
-      groupIndex: number;
-    }
-  | {
-      kind: "systemRun";
-      key: string;
-      groups: SessionMessageGroup[];
-      groupIndexes: number[];
-    };
-
-const isDeletableSession = (session: SessionMeta) =>
-  Boolean(session.sourcePath) && session.canDelete !== false;
-
-const hasExportableMessageText = (content: string) =>
-  content.replace(/\[Tool:[^\]]*]/g, "").trim().length > 0;
-
-const observeElementRectWithFallback = <T extends Element>(
-  instance: Virtualizer<T, Element>,
-  callback: (rect: Rect) => void,
-) =>
-  observeElementRect(instance, (rect) =>
-    callback({
-      width: rect.width || 340,
-      height: rect.height || 768,
-    }),
-  );
-
-const LIST_VIEW_MODE_STORAGE_KEY = "session2md.sessionManager.listViewMode";
-const GROUP_EXPANSION_STORAGE_KEY =
-  "session2md.sessionManager.groupExpansionState";
-
-const readInitialListViewMode = (): SessionListViewMode => {
-  if (typeof window === "undefined") return "flat";
-  const stored = window.localStorage.getItem(LIST_VIEW_MODE_STORAGE_KEY);
-  return stored === "grouped" ? "grouped" : "flat";
-};
-
-const readInitialGroupExpansionState = (): SessionGroupExpansionState => {
-  if (typeof window === "undefined") {
-    return {
-      expandedProviderIds: new Set(),
-      expandedDirectoryKeys: new Set(),
-    };
-  }
-
+const readGroupMode = (): GroupMode => {
   try {
-    const stored = window.localStorage.getItem(GROUP_EXPANSION_STORAGE_KEY);
-    const parsed = stored ? JSON.parse(stored) : null;
-    if (!parsed || typeof parsed !== "object") {
-      return {
-        expandedProviderIds: new Set(),
-        expandedDirectoryKeys: new Set(),
-      };
-    }
-
-    const toStringSet = (value: unknown) =>
-      new Set(
-        Array.isArray(value)
-          ? value.filter((entry): entry is string => typeof entry === "string")
-          : [],
-      );
-
-    return {
-      expandedProviderIds: toStringSet(parsed.expandedProviderIds),
-      expandedDirectoryKeys: toStringSet(parsed.expandedDirectoryKeys),
-    };
+    return localStorage.getItem(GROUP_MODE_KEY) === "project"
+      ? "project"
+      : "time";
   } catch {
-    return {
-      expandedProviderIds: new Set(),
-      expandedDirectoryKeys: new Set(),
-    };
+    return "time";
   }
 };
 
-const serializeGroupExpansionState = (
-  expandedProviderIds: Set<string>,
-  expandedDirectoryKeys: Set<string>,
-) =>
-  JSON.stringify({
-    expandedProviderIds: Array.from(expandedProviderIds).sort(),
-    expandedDirectoryKeys: Array.from(expandedDirectoryKeys).sort(),
-  });
+const sessionKey = (session: SessionMeta) =>
+  `${session.providerId}:${session.sourcePath ?? session.sessionId}`;
 
-const filterSetToAllowedValues = (
-  current: Set<string>,
-  allowedValues: Set<string>,
-) => {
-  const next = new Set(
-    Array.from(current).filter((value) => allowedValues.has(value)),
-  );
-  return next.size === current.size ? current : next;
+const matchesQuery = (session: SessionMeta, query: string) => {
+  if (!query) return true;
+  const needle = query.trim().toLowerCase();
+  if (!needle) return true;
+  return [
+    session.title,
+    session.summary,
+    session.sessionId,
+    session.projectDir,
+    session.sourcePath,
+    session.providerId,
+  ]
+    .filter(Boolean)
+    .some((value) => String(value).toLowerCase().includes(needle));
 };
 
 interface SessionManagerPageProps {
@@ -249,1763 +113,786 @@ export function SessionManagerPage({
 }: SessionManagerPageProps = {}) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const { data, isLoading, isFetching, refetch } = useSessionsQuery();
-  const { data: sessionSettings } = useSession2mdSettingsQuery();
-  const advancedSearchMutation = useSessionAdvancedSearchMutation();
-  const sessions = data ?? [];
-  const [providerFilter, setProviderFilter] = useState<ProviderFilter>("all");
-  const [search, setSearch] = useState("");
-  const [advancedSearchOpen, setAdvancedSearchOpen] = useState(false);
-  const [advancedRequest, setAdvancedRequest] =
-    useState<SessionSearchRequest | null>(null);
-  const [advancedProgress, setAdvancedProgress] =
-    useState<SessionSearchProgress>();
-  const [pendingMessageJump, setPendingMessageJump] = useState<{
-    sessionKey: string;
-    messageIndex: number;
-    terms: string[];
-    kind?: SessionSearchHit["kind"];
-  } | null>(null);
-  const advancedPanelRef = useRef<AdvancedSessionSearchHandle>(null);
+  const rt = useReaderT();
+  const { data: settings } = useSession2mdSettingsQuery();
+  const sessionsQuery = useQuery({
+    queryKey: SESSION_QUERY_KEY,
+    queryFn: sessionsApi.list,
+  });
+  const sessions = sessionsQuery.data ?? [];
+
+  const [query, setQuery] = useState("");
+  const deferredQuery = useDeferredValue(query);
+  const [searchMode, setSearchMode] = useState<"metadata" | "content">(
+    "metadata",
+  );
+  const [contentHits, setContentHits] = useState<
+    Record<string, SessionContentHit>
+  >({});
+  const [searchingContent, setSearchingContent] = useState(false);
+  const [providerFilter, setProviderFilter] = useState<string>("all");
+  const [groupMode, setGroupMode] = useState<GroupMode>(readGroupMode);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
-  const [listViewMode, setListViewMode] = useState<SessionListViewMode>(
-    readInitialListViewMode,
-  );
-  const [initialGroupExpansionState] = useState(readInitialGroupExpansionState);
-  const [expandedProviderGroups, setExpandedProviderGroups] = useState<
-    Set<string>
-  >(() => initialGroupExpansionState.expandedProviderIds);
-  const [expandedDirectoryGroups, setExpandedDirectoryGroups] = useState<
-    Set<string>
-  >(() => initialGroupExpansionState.expandedDirectoryKeys);
-  const [isExporting, setIsExporting] = useState(false);
-  const [exportDialogOpen, setExportDialogOpen] = useState(false);
   const [selectionMode, setSelectionMode] = useState(false);
-  const [selectedSessionKeys, setSelectedSessionKeys] = useState<Set<string>>(
-    () => new Set(),
-  );
-  const [deleteTargets, setDeleteTargets] = useState<SessionMeta[] | null>(
+  const [checkedKeys, setCheckedKeys] = useState<Set<string>>(() => new Set());
+  const [deleteTargets, setDeleteTargets] = useState<DeleteTarget[] | null>(
     null,
   );
-  const [isDeleting, setIsDeleting] = useState(false);
-  const [tocDialogOpen, setTocDialogOpen] = useState(false);
-  const [activeMessageIndex, setActiveMessageIndex] = useState<number | null>(
-    null,
-  );
-  const [expandedBlockOverrides, setExpandedBlockOverrides] = useState<
-    ReadonlyMap<string, boolean>
-  >(() => new Map());
-  const sessionListScrollRef = useRef<HTMLDivElement>(null);
-  const messageListScrollRef = useRef<HTMLDivElement>(null);
-  const activeMessageTimeoutRef = useRef<number | null>(null);
-
-  const toggleMessageBlock = useCallback(
-    (blockKey: string, expanded: boolean) => {
-      setExpandedBlockOverrides((current) => {
-        const next = new Map(current);
-        next.set(blockKey, expanded);
-        return next;
-      });
-    },
-    [],
-  );
-
-  useEffect(
-    () => () => {
-      if (activeMessageTimeoutRef.current !== null) {
-        window.clearTimeout(activeMessageTimeoutRef.current);
-      }
-    },
-    [],
-  );
+  const [deleting, setDeleting] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [indexStatus, setIndexStatus] = useState<{
+    running: boolean;
+    processed: number;
+    total: number;
+  } | null>(null);
+  const indexSyncStarted = useRef(false);
 
   useEffect(() => {
-    const requestId = advancedRequest?.requestId;
-    if (!requestId) return;
+    try {
+      localStorage.setItem(GROUP_MODE_KEY, groupMode);
+    } catch {
+      // ignore storage failures
+    }
+  }, [groupMode]);
 
-    let disposed = false;
-    let unlisten: (() => void) | undefined;
-    void listen<SessionSearchProgress>("session-search-progress", (event) => {
-      if (event.payload.requestId === requestId) {
-        setAdvancedProgress(event.payload);
-      }
-    }).then((cleanup) => {
-      if (disposed) cleanup();
-      else unlisten = cleanup;
+  // Warm the content index once so switching to body search is fast.
+  useEffect(() => {
+    if (indexSyncStarted.current || !settings) return;
+    if (settings.sessionContentSearchEnabled === false) return;
+    indexSyncStarted.current = true;
+    void sessionsApi
+      .syncContentIndex()
+      .then(setIndexStatus)
+      .catch(() => undefined);
+  }, [settings]);
+
+  useEffect(() => {
+    let dispose: (() => void) | undefined;
+    void listen<{ running: boolean; processed: number; total: number }>(
+      "session-index-status",
+      (event) => setIndexStatus(event.payload),
+    ).then((unlisten) => {
+      dispose = unlisten;
     });
+    return () => dispose?.();
+  }, []);
 
+  useEffect(() => {
+    if (searchMode !== "content" || deferredQuery.trim().length < 2) {
+      setContentHits({});
+      setSearchingContent(false);
+      return;
+    }
+    const controller = new AbortController();
+    setSearchingContent(true);
+    const timer = window.setTimeout(() => {
+      void sessionsApi
+        .searchContent(
+          deferredQuery.trim(),
+          providerFilter === "all" ? undefined : [providerFilter],
+          controller.signal,
+        )
+        .then((result) => {
+          const bySource: Record<string, SessionContentHit> = {};
+          for (const hit of result.hits) {
+            bySource[`${hit.providerId}:${hit.sourcePath}`] = hit;
+          }
+          setContentHits(bySource);
+          setIndexStatus(result.status);
+        })
+        .catch((error: unknown) => {
+          if (!(error instanceof DOMException && error.name === "AbortError")) {
+            toast.error(
+              t("sessionManager.searchFailed", { defaultValue: "搜索失败" }),
+            );
+          }
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setSearchingContent(false);
+        });
+    }, 250);
     return () => {
-      disposed = true;
-      unlisten?.();
+      window.clearTimeout(timer);
+      controller.abort();
     };
-  }, [advancedRequest?.requestId]);
+  }, [deferredQuery, providerFilter, searchMode, t]);
 
-  const hiddenProviderIds = useMemo(
-    () => new Set<string>(sessionSettings?.hiddenProviders ?? []),
-    [sessionSettings?.hiddenProviders],
-  );
-  const visibleSessions = useMemo(
-    () =>
-      sessions.filter((session) => !hiddenProviderIds.has(session.providerId)),
-    [hiddenProviderIds, sessions],
-  );
-  const providerFilterOptions = useMemo<ProviderFilter[]>(
-    () => [
-      "all",
-      ...SESSION_PROVIDER_IDS.filter(
-        (providerId) => !hiddenProviderIds.has(providerId),
-      ),
-    ],
-    [hiddenProviderIds],
-  );
+  const visibleSessions = useMemo(() => {
+    const filtered = sessions.filter(
+      (session) =>
+        (providerFilter === "all" || session.providerId === providerFilter) &&
+        (searchMode === "metadata"
+          ? matchesQuery(session, deferredQuery)
+          : contentHits[`${session.providerId}:${session.sourcePath ?? ""}`] !==
+            undefined),
+    );
+    return filtered.sort(
+      (a, b) =>
+        (b.lastActiveAt ?? b.createdAt ?? 0) -
+        (a.lastActiveAt ?? a.createdAt ?? 0),
+    );
+  }, [contentHits, deferredQuery, providerFilter, searchMode, sessions]);
 
-  const { search: searchSessions } = useSessionSearch({
-    sessions: visibleSessions,
-    providerFilter,
-  });
-  const basicFilteredSessions = useMemo(
-    () => searchSessions(search),
-    [search, searchSessions],
-  );
-  const advancedMode = advancedRequest !== null;
-  const advancedTerms = useMemo(
-    () => advancedRequest?.query.trim().split(/\s+/).filter(Boolean) ?? [],
-    [advancedRequest?.query],
-  );
-  const messageSearchTerms = useMemo(() => {
-    if (advancedMode) return advancedTerms;
-    const trimmed = search.trim();
-    return trimmed ? [trimmed] : undefined;
-  }, [advancedMode, advancedTerms, search]);
-  const advancedSessions = useMemo(
+  const selected = useMemo(
     () =>
-      advancedSearchMutation.data?.results.map((result) => result.session) ??
-      [],
-    [advancedSearchMutation.data],
+      visibleSessions.find((session) => sessionKey(session) === selectedKey) ??
+      null,
+    [selectedKey, visibleSessions],
   );
-  const filteredSessions = advancedMode
-    ? advancedSessions
-    : basicFilteredSessions;
-  const groupedSessions = useMemo(
-    () =>
-      groupSessionsByProviderAndDirectory(
-        filteredSessions,
-        t("sessionManager.unknownDirectory", { defaultValue: "未知目录" }),
-      ),
-    [filteredSessions, t],
-  );
-  const validGroupExpansionKeys = useMemo(
-    () => ({
-      providerIds: new Set(
-        visibleSessions.map((session) => session.providerId),
-      ),
-      directoryKeys: new Set(
-        visibleSessions.map((session) =>
-          getSessionDirectoryGroupKey(session.providerId, session.projectDir),
-        ),
-      ),
-    }),
-    [visibleSessions],
+  const selectedIndex = selected ? visibleSessions.indexOf(selected) : -1;
+  const transcript = useSessionTranscript(
+    selected?.providerId,
+    selected?.sourcePath,
   );
 
-  const sessionListRows = useMemo<SessionListRow[]>(() => {
-    if (listViewMode === "flat") {
-      return filteredSessions.map((session) => ({
-        kind: "session",
-        key: getSessionKey(session),
-        session,
-        indent: 0,
+  const providerOptions = useMemo(
+    () =>
+      ["all", ...SESSION_APP_IDS].map((id) => ({
+        id,
+        label:
+          id === "all"
+            ? t("sessionManager.allProviders", { defaultValue: "全部来源" })
+            : getProviderLabel(id, t),
+      })),
+    [t],
+  );
+
+  const groups = useMemo(() => {
+    if (groupMode === "time") {
+      return groupSessionsByTime(visibleSessions).map((group) => ({
+        key: group.bucket,
+        label: t(`sessionManager.timeBucket.${group.bucket}`, {
+          defaultValue: group.bucket,
+        }),
+        sessions: group.sessions,
       }));
     }
+    return groupSessionsByProject(
+      visibleSessions,
+      t("sessionManager.unknownDirectory", { defaultValue: "未知目录" }),
+      t("sessionManager.codexChats", { defaultValue: "Codex 聊天" }),
+    ).map((group) => ({
+      key: group.key,
+      label: group.label,
+      sessions: group.sessions,
+    }));
+  }, [groupMode, t, visibleSessions]);
 
-    const rows: SessionListRow[] = [];
-    for (const providerGroup of groupedSessions) {
-      rows.push({
-        kind: "provider",
-        key: `provider:${providerGroup.providerId}`,
-        group: providerGroup,
-      });
-      if (!expandedProviderGroups.has(providerGroup.providerId)) continue;
-
-      for (const directory of providerGroup.directories) {
-        rows.push({
-          kind: "directory",
-          key: directory.key,
-          directory,
-        });
-        if (!expandedDirectoryGroups.has(directory.key)) continue;
-        rows.push(
-          ...directory.sessions.map((session) => ({
-            kind: "session" as const,
-            key: getSessionKey(session),
-            session,
-            indent: 20,
-          })),
-        );
-      }
-    }
-    return rows;
-  }, [
-    expandedDirectoryGroups,
-    expandedProviderGroups,
-    filteredSessions,
-    groupedSessions,
-    listViewMode,
-  ]);
-
-  const getSessionListScrollElement = useCallback(
-    () =>
-      sessionListScrollRef.current?.closest<HTMLElement>(
-        "[data-radix-scroll-area-viewport]",
-      ) ?? null,
-    [],
-  );
-  const sessionListVirtualizer = useVirtualizer({
-    count: sessionListRows.length,
-    getScrollElement: getSessionListScrollElement,
-    observeElementRect: observeElementRectWithFallback,
-    initialRect: { width: 340, height: 768 },
-    estimateSize: (index) => {
-      const row = sessionListRows[index];
-      if (row?.kind === "provider") return 44;
-      if (row?.kind === "directory") return 36;
-      return 76;
-    },
-    getItemKey: (index) => sessionListRows[index]?.key ?? index,
-    overscan: 8,
-    gap: 4,
-    paddingStart: 8,
-    paddingEnd: 8,
-  });
-
-  useEffect(() => {
-    if (providerFilter !== "all" && hiddenProviderIds.has(providerFilter)) {
-      setProviderFilter("all");
-    }
-  }, [hiddenProviderIds, providerFilter]);
-
-  useEffect(() => {
-    window.localStorage.setItem(LIST_VIEW_MODE_STORAGE_KEY, listViewMode);
-  }, [listViewMode]);
-
-  useEffect(() => {
-    window.localStorage.setItem(
-      GROUP_EXPANSION_STORAGE_KEY,
-      serializeGroupExpansionState(
-        expandedProviderGroups,
-        expandedDirectoryGroups,
-      ),
-    );
-  }, [expandedDirectoryGroups, expandedProviderGroups]);
-
-  useEffect(() => {
-    if (isLoading) return;
-
-    setExpandedProviderGroups((current) =>
-      filterSetToAllowedValues(current, validGroupExpansionKeys.providerIds),
-    );
-    setExpandedDirectoryGroups((current) =>
-      filterSetToAllowedValues(current, validGroupExpansionKeys.directoryKeys),
-    );
-  }, [isLoading, validGroupExpansionKeys]);
-
-  useEffect(() => {
-    if (filteredSessions.length === 0) {
-      setSelectedKey(null);
-      return;
-    }
-    if (
-      !filteredSessions.some(
-        (session) => getSessionKey(session) === selectedKey,
-      )
-    ) {
-      setSelectedKey(getSessionKey(filteredSessions[0]));
-    }
-  }, [filteredSessions, selectedKey]);
-
-  useEffect(() => {
-    const validKeys = new Set(
-      visibleSessions.map((session) => getSessionKey(session)),
-    );
-    setSelectedSessionKeys((current) => {
-      const next = new Set(
-        Array.from(current).filter((key) => validKeys.has(key)),
-      );
-      return next.size === current.size ? current : next;
+  const toggleChecked = useCallback((key: string) => {
+    setCheckedKeys((current) => {
+      const next = new Set(current);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
     });
-  }, [visibleSessions]);
+  }, []);
 
-  const selectedSession = useMemo(
-    () =>
-      filteredSessions.find(
-        (session) => getSessionKey(session) === selectedKey,
-      ) ?? null,
-    [filteredSessions, selectedKey],
-  );
-  const { data: messages = [], isLoading: isLoadingMessages } =
-    useSessionMessagesQuery(
-      selectedSession?.providerId,
-      selectedSession?.sourcePath,
-    );
-  const isCodexSession = selectedSession?.providerId === "codex";
-  const normalizedMessages = useMemo(
-    () =>
-      messages.map((message) =>
-        message.role.toLowerCase() === "user" &&
-        isInjectedUserMessage(message.content)
-          ? { ...message, role: "system" }
-          : message,
-      ),
-    [messages],
-  );
-  const messageGroups = useMemo(
-    () => groupSessionMessages(normalizedMessages),
-    [normalizedMessages],
-  );
-  const sessionModels = useMemo(
-    () =>
-      mergeModelLists(
-        selectedSession?.models,
-        messageGroups.flatMap((group) => group.models ?? []),
-      ),
-    [messageGroups, selectedSession?.models],
-  );
-  const displayMessageGroups = useMemo(() => {
-    if (!minimalMode) return messageGroups;
-
-    return messageGroups.flatMap((group) => {
-      const role = group.role.toLowerCase();
-      const isConversationText =
-        group.kind === "message" &&
-        (role === "user" || role === "assistant") &&
-        group.content.trim().length > 0;
-      if (!isConversationText) return [];
-      return group.reasoning ? [{ ...group, reasoning: "" }] : [group];
-    });
-  }, [messageGroups, minimalMode]);
-  const displayRows = useMemo<SessionDisplayRow[]>(() => {
-    const rows: SessionDisplayRow[] = [];
-    let systemRun: SessionMessageGroup[] = [];
-    let systemRunIndexes: number[] = [];
-
-    const flushSystemRun = () => {
-      if (systemRun.length === 1) {
-        rows.push({
-          kind: "group",
-          key: systemRun[0].id,
-          group: systemRun[0],
-          groupIndex: systemRunIndexes[0],
-        });
-      } else if (systemRun.length > 1) {
-        rows.push({
-          kind: "systemRun",
-          key: getSystemMessageRunBlockKey(systemRun),
-          groups: systemRun,
-          groupIndexes: systemRunIndexes,
-        });
-      }
-      systemRun = [];
-      systemRunIndexes = [];
-    };
-
-    displayMessageGroups.forEach((group, groupIndex) => {
-      if (group.kind === "message" && group.role.toLowerCase() === "system") {
-        systemRun.push(group);
-        systemRunIndexes.push(groupIndex);
-        return;
-      }
-
-      flushSystemRun();
-      rows.push({ kind: "group", key: group.id, group, groupIndex });
-    });
-    flushSystemRun();
-
-    return rows;
-  }, [displayMessageGroups]);
-  const displayGroupToRowIndex = useMemo(() => {
-    const indexes = new Map<number, number>();
-    displayRows.forEach((row, rowIndex) => {
-      if (row.kind === "group") {
-        indexes.set(row.groupIndex, rowIndex);
-      } else {
-        row.groupIndexes.forEach((groupIndex) =>
-          indexes.set(groupIndex, rowIndex),
-        );
-      }
-    });
-    return indexes;
-  }, [displayRows]);
-  const getMessageListScrollElement = useCallback(
-    () =>
-      messageListScrollRef.current?.closest<HTMLElement>(
-        "[data-radix-scroll-area-viewport]",
-      ) ?? null,
-    [],
-  );
-  const messageVirtualizer = useVirtualizer({
-    count: displayRows.length,
-    getScrollElement: getMessageListScrollElement,
-    observeElementRect: observeElementRectWithFallback,
-    initialRect: { width: 1024, height: 768 },
-    estimateSize: () => 140,
-    getItemKey: (index) => displayRows[index]?.key ?? index,
-    overscan: 8,
-    gap: 12,
-    paddingStart: 16,
-    paddingEnd: 16,
-  });
-
-  useEffect(() => {
-    setExpandedBlockOverrides(new Map());
-    setExportDialogOpen(false);
-    const scrollElement = messageListScrollRef.current?.closest<HTMLElement>(
-      "[data-radix-scroll-area-viewport]",
-    );
-    if (scrollElement) scrollElement.scrollTop = 0;
-  }, [selectedSession?.providerId, selectedSession?.sourcePath]);
-  const exportGroups = messageGroups;
-  const exportOptions = useMemo(
-    () => ({
-      includeModel: sessionSettings?.exportModel ?? false,
-      includeThinking: sessionSettings?.exportThinking ?? false,
-      includeToolInputs: sessionSettings?.exportToolInputs ?? false,
-      includeToolOutputs: sessionSettings?.exportToolOutputs ?? false,
-      includeSystem: sessionSettings?.exportSystem ?? false,
-    }),
-    [
-      sessionSettings?.exportModel,
-      sessionSettings?.exportThinking,
-      sessionSettings?.exportToolInputs,
-      sessionSettings?.exportToolOutputs,
-      sessionSettings?.exportSystem,
-    ],
-  );
-  const promptBeforeExport = sessionSettings?.promptBeforeExport ?? true;
-  const hasExportableContent = useCallback(
-    (options: SessionExportOptions) =>
-      exportGroups.some((group) => {
-        const role = group.role.toLowerCase();
-        if (role === "tool") {
-          return Boolean(
-            (options.includeToolInputs && group.toolInput?.trim()) ||
-              (options.includeToolOutputs && group.toolOutput?.trim()),
-          );
-        }
-        if (role === "system") {
-          return Boolean(
-            options.includeSystem && hasExportableMessageText(group.content),
-          );
-        }
-        if (role !== "user" && role !== "assistant") return false;
-        return Boolean(
-          hasExportableMessageText(group.content) ||
-            (options.includeThinking && group.reasoning.trim()),
-        );
-      }),
-    [exportGroups],
-  );
-  const hasExportableMessages = useMemo(
-    () => hasExportableContent(exportOptions),
-    [exportOptions, hasExportableContent],
-  );
-  const hasAnyExportableMessages = useMemo(
-    () =>
-      hasExportableContent({
-        includeModel: true,
-        includeThinking: true,
-        includeToolInputs: true,
-        includeToolOutputs: true,
-        includeSystem: true,
-      }),
-    [hasExportableContent],
-  );
-  const tocItems = useMemo(
-    () =>
-      displayMessageGroups
-        .map((group, index) => ({ group, index }))
-        .filter(({ group }) => {
-          return group.role.toLowerCase() === "user";
-        })
-        .map(({ group, index }) => ({
-          index,
-          preview: formatSessionMessagePreview(
-            isCodexSession
-              ? extractCodexPromptPreview(group.content)
-              : group.content,
-          ),
-          ts: group.ts,
-        })),
-    [displayMessageGroups, isCodexSession],
-  );
-
-  const copyText = useCallback(
-    async (value: string, successMessage: string) => {
+  const handleDelete = useCallback(
+    async (targets: DeleteTarget[]) => {
+      setDeleting(true);
       try {
-        await navigator.clipboard.writeText(value);
-        toast.success(successMessage);
-      } catch (error) {
-        toast.error(extractErrorMessage(error) || t("common.error"));
-      }
-    },
-    [t],
-  );
-  const handleCopyMessage = useCallback(
-    (content: string) => {
-      void copyText(content, t("sessionManager.messageCopied"));
-    },
-    [copyText, t],
-  );
-  const handleCopyCode = useCallback(
-    (content: string) => {
-      void copyText(content, t("sessionManager.codeCopied"));
-    },
-    [copyText, t],
-  );
-  const handleOpenProjectDir = useCallback(
-    (path: string) => {
-      void localFilesApi.openPath(path).catch((error: unknown) => {
-        toast.error(
-          t("sessionManager.openProjectDirFailed", {
-            error: extractErrorMessage(error),
-            defaultValue: "Failed to open directory: {{error}}",
-          }),
-        );
-      });
-    },
-    [t],
-  );
-  const handleOpenLink = useCallback(
-    (url: string) => {
-      void sessionsApi.openExternalUrl(url).catch((error) => {
-        toast.error(
-          t("sessionManager.openLinkFailed", {
-            error: extractErrorMessage(error),
-            defaultValue: "Failed to open link: {{error}}",
-          }),
-        );
-      });
-    },
-    [t],
-  );
-
-  const deletableFilteredSessions = useMemo(
-    () => filteredSessions.filter(isDeletableSession),
-    [filteredSessions],
-  );
-  const selectedDeletableSessions = useMemo(
-    () =>
-      visibleSessions.filter(
-        (session) =>
-          isDeletableSession(session) &&
-          selectedSessionKeys.has(getSessionKey(session)),
-      ),
-    [selectedSessionKeys, visibleSessions],
-  );
-  const allFilteredSelected =
-    deletableFilteredSessions.length > 0 &&
-    deletableFilteredSessions.every((session) =>
-      selectedSessionKeys.has(getSessionKey(session)),
-    );
-
-  useEffect(() => {
-    if (!selectionMode) return;
-    const visibleKeys = new Set(
-      deletableFilteredSessions.map((session) => getSessionKey(session)),
-    );
-    setSelectedSessionKeys((current) => {
-      const next = new Set(
-        Array.from(current).filter((key) => visibleKeys.has(key)),
-      );
-      return next.size === current.size ? current : next;
-    });
-  }, [deletableFilteredSessions, selectionMode]);
-
-  const toggleSessionChecked = (session: SessionMeta, checked: boolean) => {
-    if (!isDeletableSession(session)) return;
-    const key = getSessionKey(session);
-    setSelectedSessionKeys((current) => {
-      const next = new Set(current);
-      if (checked) next.add(key);
-      else next.delete(key);
-      return next;
-    });
-  };
-
-  const getGroupSelectionState = (
-    groupSessions: SessionMeta[],
-  ): GroupSelectionState => {
-    const selectableSessions = groupSessions.filter(isDeletableSession);
-    const selectedCount = selectableSessions.filter((session) =>
-      selectedSessionKeys.has(getSessionKey(session)),
-    ).length;
-    const isSelected =
-      selectableSessions.length > 0 &&
-      selectedCount === selectableSessions.length;
-    return {
-      checked:
-        selectedCount === 0 ? false : isSelected ? true : "indeterminate",
-      isSelected,
-      selectedCount,
-      selectableCount: selectableSessions.length,
-    };
-  };
-
-  const toggleSessionGroupChecked = (
-    groupSessions: SessionMeta[],
-    checked: boolean,
-  ) => {
-    setSelectedSessionKeys((current) => {
-      const next = new Set(current);
-      groupSessions.forEach((session) => {
-        if (!isDeletableSession(session)) return;
-        const key = getSessionKey(session);
-        if (checked) next.add(key);
-        else next.delete(key);
-      });
-      return next;
-    });
-  };
-
-  const handleToggleSelectAll = () => {
-    setSelectedSessionKeys((current) => {
-      const next = new Set(current);
-      deletableFilteredSessions.forEach((session) => {
-        const key = getSessionKey(session);
-        if (allFilteredSelected) next.delete(key);
-        else next.add(key);
-      });
-      return next;
-    });
-  };
-
-  const exitSelectionMode = () => {
-    setSelectionMode(false);
-    setSelectedSessionKeys(new Set());
-  };
-
-  const removeDeletedSessions = (deleted: SessionMeta[]) => {
-    const deletedKeys = new Set(
-      deleted.map((session) => getSessionKey(session)),
-    );
-    queryClient.setQueryData<SessionMeta[]>(["sessions"], (current) =>
-      (current ?? []).filter(
-        (session) => !deletedKeys.has(getSessionKey(session)),
-      ),
-    );
-    deleted.forEach((session) => {
-      queryClient.removeQueries({
-        queryKey: ["sessionMessages", session.providerId, session.sourcePath],
-      });
-    });
-    setSelectedSessionKeys((current) => {
-      const next = new Set(current);
-      deletedKeys.forEach((key) => next.delete(key));
-      return next;
-    });
-    setSelectedKey((current) =>
-      current && deletedKeys.has(current) ? null : current,
-    );
-  };
-
-  const handleDeleteConfirm = async () => {
-    if (!deleteTargets?.length || isDeleting) return;
-    const targets = deleteTargets.filter(
-      (session): session is SessionMeta & { sourcePath: string } =>
-        isDeletableSession(session),
-    );
-    if (!targets.length) {
-      setDeleteTargets(null);
-      return;
-    }
-
-    setIsDeleting(true);
-    try {
-      if (targets.length === 1) {
-        const [target] = targets;
-        const deleted = await sessionsApi.delete({
-          providerId: target.providerId,
-          sessionId: target.sessionId,
-          sourcePath: target.sourcePath,
-        });
-        if (!deleted) {
-          throw new Error(t("sessionManager.sessionNotFound"));
-        }
-        removeDeletedSessions([target]);
-        toast.success(t("sessionManager.sessionDeleted"));
-      } else {
         const results = await sessionsApi.deleteMany(
-          targets.map((session) => ({
-            providerId: session.providerId,
-            sessionId: session.sessionId,
-            sourcePath: session.sourcePath,
+          targets.map((target) => ({
+            providerId: target.providerId,
+            sessionId: target.sessionId,
+            sourcePath: target.sourcePath ?? "",
           })),
         );
-        const successfulKeys = new Set(
-          results
-            .filter((result) => result.success)
-            .map((result) =>
-              getSessionKey({
-                providerId: result.providerId,
-                sessionId: result.sessionId,
-                sourcePath: result.sourcePath,
-              }),
-            ),
-        );
-        const successfulTargets = targets.filter((session) =>
-          successfulKeys.has(getSessionKey(session)),
-        );
-        if (successfulTargets.length) {
-          removeDeletedSessions(successfulTargets);
-          toast.success(
-            t("sessionManager.batchDeleteSuccess", {
-              count: successfulTargets.length,
-            }),
-          );
-        }
         const failed = results.filter((result) => !result.success);
         if (failed.length) {
           toast.error(
-            t("sessionManager.batchDeleteFailed", { failed: failed.length }),
-            { description: failed[0].error },
+            t("sessionManager.deleteFailed", {
+              defaultValue: "{{count}} 个会话删除失败",
+              count: failed.length,
+            }),
+          );
+        } else {
+          toast.success(
+            t("sessionManager.deleted", {
+              defaultValue: "已删除 {{count}} 个会话",
+              count: targets.length,
+            }),
           );
         }
+        if (
+          selected &&
+          targets.some((target) => sessionKey(target) === selectedKey)
+        ) {
+          setSelectedKey(null);
+        }
+        setCheckedKeys(new Set());
+        setSelectionMode(false);
+        await queryClient.invalidateQueries({ queryKey: SESSION_QUERY_KEY });
+      } catch (error) {
+        toast.error(
+          t("sessionManager.deleteFailed", { defaultValue: "删除失败" }) +
+            (error instanceof Error ? `: ${error.message}` : ""),
+        );
+      } finally {
+        setDeleting(false);
+        setDeleteTargets(null);
       }
-      setDeleteTargets(null);
-      await queryClient.invalidateQueries({ queryKey: ["sessions"] });
-    } catch (error) {
-      toast.error(
-        targets.length === 1
-          ? t("sessionManager.deleteFailed", {
-              error: extractErrorMessage(error),
-            })
-          : extractErrorMessage(error) ||
-              t("sessionManager.batchDeleteRequestFailed"),
-      );
-    } finally {
-      setIsDeleting(false);
-    }
-  };
+    },
+    [queryClient, selected, selectedKey, t],
+  );
 
-  const handleExportMarkdown = async (options: SessionExportOptions) => {
-    if (!selectedSession || isExporting) return;
-
-    setIsExporting(true);
+  const copy = useCallback(async (text: string, message: string) => {
     try {
-      await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
-      const markdown = formatSessionGroupsMarkdown(exportGroups, options);
-      if (!markdown) {
-        toast.error(t("sessionManager.exportEmpty"));
-        return;
-      }
-
-      const destination = await sessionsApi.exportMarkdown(
-        getSessionMarkdownFileName(selectedSession),
-        markdown,
-      );
-      if (destination) {
-        toast.success(t("sessionManager.exportSuccess"), {
-          description: destination,
-        });
-      }
+      await copyText(text);
+      toast.success(message);
     } catch (error) {
-      toast.error(
-        t("sessionManager.exportFailed", { error: extractErrorMessage(error) }),
-      );
-    } finally {
-      setIsExporting(false);
-    }
-  };
-
-  const handleExportRequest = () => {
-    if (!selectedSession || isExporting) return;
-    if (!promptBeforeExport) {
-      void handleExportMarkdown(exportOptions);
-      return;
-    }
-    if (!hasAnyExportableMessages) {
-      toast.error(t("sessionManager.exportEmpty"));
-      return;
-    }
-    setExportDialogOpen(true);
-  };
-
-  const scrollToMessage = (index: number) => {
-    const rowIndex = displayGroupToRowIndex.get(index) ?? index;
-    messageVirtualizer.scrollToIndex(rowIndex, {
-      align: "center",
-      behavior: "smooth",
-    });
-    setActiveMessageIndex(rowIndex);
-    setTocDialogOpen(false);
-    if (activeMessageTimeoutRef.current !== null) {
-      window.clearTimeout(activeMessageTimeoutRef.current);
-    }
-    activeMessageTimeoutRef.current = window.setTimeout(() => {
-      setActiveMessageIndex(null);
-      activeMessageTimeoutRef.current = null;
-    }, 2000);
-  };
-
-  const runAdvancedSearch = useCallback(
-    (request: SessionSearchRequest, forceRefresh = false) => {
-      const nextRequest = {
-        ...request,
-        requestId: generateUUID(),
-        forceRefresh,
-      };
-      setAdvancedRequest(nextRequest);
-      setAdvancedProgress(undefined);
-      setPendingMessageJump(null);
-      setSelectionMode(false);
-      setSelectedSessionKeys(new Set());
-      advancedSearchMutation.reset();
-      advancedSearchMutation.mutate(nextRequest);
-    },
-    [advancedSearchMutation],
-  );
-
-  const handleAdvancedSearch = useCallback(
-    (request: SessionSearchRequest) => {
-      runAdvancedSearch(request);
-    },
-    [runAdvancedSearch],
-  );
-
-  const handleAdvancedSearchSubmit = useCallback(() => {
-    const submitted = advancedPanelRef.current?.submit() ?? false;
-    if (!submitted) {
-      setAdvancedSearchOpen(true);
+      toast.error(error instanceof Error ? error.message : String(error));
     }
   }, []);
 
-  const handleRefreshAdvancedSearch = useCallback(() => {
-    if (!advancedRequest) return;
-    runAdvancedSearch(advancedRequest, true);
-  }, [advancedRequest, runAdvancedSearch]);
+  const turns = useMemo<SessionTurn[]>(
+    () => buildTurns(transcript.messages as SessionMessage[]),
+    [transcript.messages],
+  );
 
-  const handleClearAdvancedSearch = useCallback(() => {
-    setSearch("");
-    setAdvancedRequest(null);
-    setAdvancedProgress(undefined);
-    setPendingMessageJump(null);
-    advancedSearchMutation.reset();
-  }, [advancedSearchMutation]);
-
-  const handleAdvancedHitSelect = useCallback(
-    (result: SessionSearchResult, hit: SessionSearchHit) => {
-      const sessionKey = getSessionKey(result.session);
-      setSelectedKey(sessionKey);
-      if (hit.messageIndex === undefined) {
-        setPendingMessageJump(null);
-        return;
+  const buildExport = useCallback(
+    async (
+      format: "session2md" | "reader",
+      options: {
+        includeThinking: boolean;
+        includeToolInputs: boolean;
+        includeToolOutputs: boolean;
+        includeSystem: boolean;
+        includeModel: boolean;
+      },
+    ) => {
+      if (!selected) return "";
+      if (format === "reader") {
+        return transcriptToMarkdown(formatSessionTitle(selected), turns, {
+          style: getAgentReaderStyle(selected.providerId),
+          appName: getProviderLabel(selected.providerId, t),
+          youLabel: t("sessionManager.you", { defaultValue: "你" }),
+          projectDir: selected.projectDir ?? undefined,
+          t: rt,
+          formatCost: (usd) => `$${usd.toFixed(2)}`,
+          includeThinking: options.includeThinking,
+        });
       }
-      setPendingMessageJump({
-        sessionKey,
-        messageIndex: hit.messageIndex,
-        terms: advancedTerms,
-        kind: hit.kind,
-      });
-    },
-    [advancedTerms],
-  );
-
-  const handleAdvancedSessionSelect = useCallback(
-    (result: SessionSearchResult) => {
-      setPendingMessageJump(null);
-      setSelectedKey(getSessionKey(result.session));
-    },
-    [],
-  );
-
-  useEffect(() => {
-    const pending = pendingMessageJump;
-    if (!pending || !selectedSession || isLoadingMessages) return;
-    if (getSessionKey(selectedSession) !== pending.sessionKey) return;
-
-    const groupIndex = displayMessageGroups.findIndex((group) =>
-      group.sourceMessageIndexes.includes(pending.messageIndex),
-    );
-    if (groupIndex < 0) {
-      setPendingMessageJump(null);
-      return;
-    }
-
-    const group = displayMessageGroups[groupIndex];
-    setExpandedBlockOverrides((current) => {
-      const next = new Map(current);
-      if (group.role.toLowerCase() === "system") {
-        const systemRow = displayRows.find(
-          (row) =>
-            row.kind === "systemRun" && row.groupIndexes.includes(groupIndex),
-        );
-        if (systemRow?.kind === "systemRun") {
-          next.set(getSystemMessageRunBlockKey(systemRow.groups), true);
-        }
-        next.set(`${group.id}:system-section`, true);
-      } else if (pending.kind === "reasoning") {
-        next.set(`${group.id}:reasoning-section`, true);
-      } else if (pending.kind === "toolCall" || pending.kind === "toolResult") {
-        next.set(`${group.id}:tool-section`, true);
-      }
-      return next;
-    });
-    scrollToMessage(groupIndex);
-    setPendingMessageJump(null);
-  }, [
-    displayMessageGroups,
-    displayRows,
-    isLoadingMessages,
-    pendingMessageJump,
-    selectedSession,
-    scrollToMessage,
-  ]);
-
-  const setProviderGroupOpen = (providerId: string, open: boolean) => {
-    setExpandedProviderGroups((current) => {
-      const next = new Set(current);
-      if (open) next.add(providerId);
-      else next.delete(providerId);
-      return next;
-    });
-  };
-
-  const setDirectoryGroupOpen = (directoryKey: string, open: boolean) => {
-    setExpandedDirectoryGroups((current) => {
-      const next = new Set(current);
-      if (open) next.add(directoryKey);
-      else next.delete(directoryKey);
-      return next;
-    });
-  };
-
-  const handleCollapseAllGroups = () => {
-    setExpandedProviderGroups(new Set());
-    setExpandedDirectoryGroups(new Set());
-  };
-
-  const renderSessionItem = (session: SessionMeta) => (
-    <SessionItem
-      session={session}
-      isSelected={selectedKey === getSessionKey(session)}
-      selectionMode={selectionMode}
-      isChecked={selectedSessionKeys.has(getSessionKey(session))}
-      isCheckDisabled={!isDeletableSession(session) || isDeleting}
-      searchQuery={search}
-      onSelect={setSelectedKey}
-      onToggleChecked={(checked) => toggleSessionChecked(session, checked)}
-    />
-  );
-
-  const renderSessionListRow = (row: SessionListRow) => {
-    if (row.kind === "session") {
-      return (
-        <div style={{ paddingLeft: row.indent }}>
-          {renderSessionItem(row.session)}
-        </div>
+      return buildSession2mdMarkdown(
+        selected,
+        transcript.messages as SessionMessage[],
+        options,
+        t,
       );
-    }
+    },
+    [rt, selected, t, transcript.messages, turns],
+  );
 
-    if (row.kind === "provider") {
-      const { group } = row;
-      const providerOpen = expandedProviderGroups.has(group.providerId);
-      const providerLabel = getProviderLabel(group.providerId, t);
-      const providerSelection = getGroupSelectionState(group.sessions);
-
-      return (
-        <div className="flex w-full items-center rounded-md border bg-muted/40 px-2.5 py-2 transition-colors hover:bg-muted">
-          {selectionMode && (
-            <Checkbox
-              className="mr-2 shrink-0"
-              checked={providerSelection.checked}
-              disabled={!providerSelection.selectableCount || isDeleting}
-              aria-label={t("sessionManager.selectProviderGroupForBatch", {
-                provider: providerLabel,
-              })}
-              onCheckedChange={(checked) =>
-                toggleSessionGroupChecked(group.sessions, Boolean(checked))
-              }
-            />
-          )}
-          <button
-            type="button"
-            className="flex min-w-0 flex-1 items-center gap-2 text-left"
-            aria-label={t("sessionManager.toggleProviderGroup", {
-              provider: providerLabel,
-            })}
-            onClick={() =>
-              setProviderGroupOpen(group.providerId, !providerOpen)
-            }
-          >
-            {providerOpen ? (
-              <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
-            ) : (
-              <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" />
-            )}
-            <SessionProviderIcon providerId={group.providerId} size={16} />
-            <span className="min-w-0 flex-1 truncate text-sm font-medium">
-              {providerLabel}
-            </span>
-            <Badge variant="secondary" className="text-[10px]">
-              {group.sessions.length}
-            </Badge>
-          </button>
-        </div>
-      );
-    }
-
-    const { directory } = row;
-    const directoryOpen = expandedDirectoryGroups.has(directory.key);
-    const directorySelection = getGroupSelectionState(directory.sessions);
-
-    return (
-      <div
-        className="flex w-full items-center rounded-md px-2.5 py-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-        style={{ marginLeft: 8 }}
-      >
-        {selectionMode && (
-          <Checkbox
-            className="mr-2 shrink-0"
-            checked={directorySelection.checked}
-            disabled={!directorySelection.selectableCount || isDeleting}
-            aria-label={t("sessionManager.selectDirectoryGroupForBatch", {
-              directory: directory.label,
-            })}
-            onCheckedChange={(checked) =>
-              toggleSessionGroupChecked(directory.sessions, Boolean(checked))
-            }
-          />
-        )}
-        <button
-          type="button"
-          className="flex min-w-0 flex-1 items-center gap-2 text-left"
-          aria-label={t("sessionManager.toggleDirectoryGroup", {
-            directory: directory.label,
-          })}
-          onClick={() => setDirectoryGroupOpen(directory.key, !directoryOpen)}
-        >
-          {directoryOpen ? (
-            <ChevronDown className="size-3.5 shrink-0" />
-          ) : (
-            <ChevronRight className="size-3.5 shrink-0" />
-          )}
-          <FolderOpen className="size-3.5 shrink-0" />
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <span className="min-w-0 flex-1 truncate text-xs font-medium">
-                {directory.label}
-              </span>
-            </TooltipTrigger>
-            <TooltipContent side="bottom" className="max-w-xs">
-              <p className="break-all font-mono text-xs">
-                {directory.projectDir ?? t("sessionManager.unknownDirectory")}
-              </p>
-            </TooltipContent>
-          </Tooltip>
-          <Badge variant="outline" className="text-[10px]">
-            {directory.sessions.length}
-          </Badge>
-        </button>
-      </div>
-    );
-  };
+  const checkedSessions = sessions.filter((session) =>
+    checkedKeys.has(sessionKey(session)),
+  );
+  const deletable = selected ? canDeleteSession(selected) : false;
+  const dshDelete = (deleteTargets ?? []).some(
+    (target) => target.providerId === "dsh",
+  );
 
   return (
-    <TooltipProvider>
-      <div className="mx-auto flex h-full min-h-0 w-full max-w-[1600px] flex-col px-4 py-4 sm:px-6">
-        <div className="grid min-h-0 flex-1 gap-4 md:grid-cols-[340px_minmax(0,1fr)]">
-          <Card className="flex min-h-0 flex-col overflow-hidden">
-            <CardHeader className="gap-3 border-b px-3 py-3">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex min-w-0 items-center gap-2">
-                  <CardTitle className="text-sm">
-                    {t("sessionManager.sessionList")}
-                  </CardTitle>
-                  <Badge variant="secondary">
-                    {advancedMode
-                      ? (advancedSearchMutation.data?.totalSessions ?? 0)
-                      : filteredSessions.length}
-                  </Badge>
-                </div>
-                <div className="flex shrink-0 items-center gap-1">
-                  {(selectionMode || deletableFilteredSessions.length > 0) && (
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <Button
-                          variant={selectionMode ? "secondary" : "ghost"}
-                          size="icon"
-                          aria-label={
-                            selectionMode
-                              ? t("sessionManager.exitBatchModeTooltip")
-                              : t("sessionManager.manageBatchTooltip")
-                          }
-                          onClick={() => {
-                            if (selectionMode) exitSelectionMode();
-                            else setSelectionMode(true);
-                          }}
-                          disabled={isDeleting || advancedMode}
-                        >
-                          <CheckSquare className="size-4" />
-                        </Button>
-                      </TooltipTrigger>
-                      <TooltipContent>
-                        {selectionMode
-                          ? t("sessionManager.exitBatchModeTooltip")
-                          : t("sessionManager.manageBatchTooltip")}
-                      </TooltipContent>
-                    </Tooltip>
-                  )}
-                  {listViewMode === "grouped" && (
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          aria-label={t("sessionManager.collapseAllGroups")}
-                          onClick={handleCollapseAllGroups}
-                          disabled={advancedMode}
-                        >
-                          <ChevronsDownUp className="size-4" />
-                        </Button>
-                      </TooltipTrigger>
-                      <TooltipContent>
-                        {t("sessionManager.collapseAllGroups")}
-                      </TooltipContent>
-                    </Tooltip>
-                  )}
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        aria-label={t("common.refresh")}
-                        onClick={() => void refetch()}
-                        disabled={isFetching}
-                      >
-                        <RefreshCw
-                          className={
-                            isFetching ? "size-4 animate-spin" : "size-4"
-                          }
-                        />
-                      </Button>
-                    </TooltipTrigger>
-                    <TooltipContent>{t("common.refresh")}</TooltipContent>
-                  </Tooltip>
-                </div>
-              </div>
-              <div className="flex items-center gap-2">
-                <div className="relative min-w-0 flex-1">
-                  <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-                  <Input
-                    value={search}
-                    onChange={(event) => setSearch(event.target.value)}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter") {
-                        event.preventDefault();
-                        handleAdvancedSearchSubmit();
-                      }
-                    }}
-                    placeholder={t("sessionManager.searchPlaceholder")}
-                    className="h-8 pl-8 pr-8 text-sm"
-                    disabled={advancedSearchMutation.isPending}
-                  />
-                  {search.length > 0 && (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      className="absolute right-1 top-1/2 size-6 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                      aria-label={t("common.clear")}
-                      onClick={handleClearAdvancedSearch}
-                      disabled={advancedSearchMutation.isPending}
-                    >
-                      <X className="size-3.5" />
-                    </Button>
-                  )}
-                </div>
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button
-                      type="button"
-                      variant={
-                        advancedSearchOpen || advancedMode
-                          ? "secondary"
-                          : "outline"
-                      }
-                      size="icon"
-                      className="size-8 shrink-0"
-                      aria-label={t("sessionManager.advanced.open")}
-                      onClick={() => setAdvancedSearchOpen((open) => !open)}
-                    >
-                      <SlidersHorizontal className="size-4" />
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent>
-                    {t("sessionManager.advanced.open")}
-                  </TooltipContent>
-                </Tooltip>
-                <Button
-                  type="button"
-                  size="sm"
-                  className="h-8 shrink-0 gap-1.5 px-2.5 text-xs"
-                  onClick={handleAdvancedSearchSubmit}
-                  disabled={advancedSearchMutation.isPending}
-                >
-                  <Search className="size-3.5" />
-                  {advancedSearchMutation.isPending
-                    ? t("sessionManager.advanced.searching")
-                    : t("sessionManager.advanced.search")}
-                </Button>
-              </div>
-              <AdvancedSessionSearchPanel
-                ref={advancedPanelRef}
-                open={advancedSearchOpen}
-                query={search}
-                providerOptions={providerFilterOptions.filter(
-                  (provider) => provider !== "all",
-                )}
-                isSearching={advancedSearchMutation.isPending}
-                progress={advancedProgress}
-                error={
-                  advancedSearchMutation.error
-                    ? extractErrorMessage(advancedSearchMutation.error)
-                    : undefined
-                }
-                hasActiveSearch={advancedMode}
-                includeModelMetadata={!minimalMode}
-                onSearch={handleAdvancedSearch}
-                onClear={handleClearAdvancedSearch}
-                onRefresh={handleRefreshAdvancedSearch}
+    <div className="flex h-full min-h-0">
+      <aside className="flex w-[360px] shrink-0 flex-col border-e border-border">
+        <div className="flex shrink-0 flex-col gap-2 border-b border-border p-3">
+          <div className="flex items-center gap-2">
+            <div className="relative min-w-0 flex-1">
+              <Search className="pointer-events-none absolute start-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-fg-3" />
+              <Input
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder={t("sessionManager.searchPlaceholder", {
+                  defaultValue: "搜索会话",
+                })}
+                className="h-8 ps-8 text-body"
+                aria-label={t("sessionManager.searchLabel", {
+                  defaultValue: "搜索会话",
+                })}
               />
-              <div className="grid grid-cols-2 gap-2">
-                <Select
-                  value={providerFilter}
-                  onValueChange={(value) =>
-                    setProviderFilter(value as ProviderFilter)
-                  }
-                  disabled={advancedMode}
+              {query && (
+                <button
+                  type="button"
+                  aria-label={t("common.clear", { defaultValue: "清除" })}
+                  onClick={() => setQuery("")}
+                  className="absolute end-2 top-1/2 -translate-y-1/2 text-fg-3 hover:text-fg-1"
                 >
-                  <SelectTrigger
-                    aria-label={t("sessionManager.providerFilterTooltip")}
-                    className="h-8 text-xs"
-                  >
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {providerFilterOptions.map((provider) => (
-                      <SelectItem key={provider} value={provider}>
-                        <div className="flex items-center gap-2">
-                          <SessionProviderIcon
-                            providerId={provider}
-                            size={14}
-                          />
-                          <span>
-                            {provider === "all"
-                              ? t("sessionManager.providerFilterAll")
-                              : getProviderLabel(provider, t)}
-                          </span>
-                        </div>
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                <Select
-                  value={listViewMode}
-                  onValueChange={(value) =>
-                    setListViewMode(value as SessionListViewMode)
-                  }
-                  disabled={advancedMode}
-                >
-                  <SelectTrigger
-                    aria-label={t("sessionManager.viewModeTooltip")}
-                    className="h-8 text-xs"
-                  >
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="flat">
-                      <div className="flex items-center gap-2">
-                        <List className="size-3.5" />
-                        {t("sessionManager.viewModeFlat")}
-                      </div>
-                    </SelectItem>
-                    <SelectItem value="grouped">
-                      <div className="flex items-center gap-2">
-                        <ListTree className="size-3.5" />
-                        {t("sessionManager.viewModeGrouped")}
-                      </div>
-                    </SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              {selectionMode && (
-                <div className="grid gap-2 rounded-md border bg-muted/40 px-2.5 py-2">
-                  <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                    <Badge variant="outline" className="text-xs">
-                      {t("sessionManager.selectedCount", {
-                        count: selectedDeletableSessions.length,
-                      })}
-                    </Badge>
-                    <span className="truncate">
-                      {t("sessionManager.batchModeHint")}
-                    </span>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="h-7 px-2 text-xs"
-                      onClick={handleToggleSelectAll}
-                      disabled={!deletableFilteredSessions.length || isDeleting}
-                    >
-                      {allFilteredSelected
-                        ? t("sessionManager.clearFilteredSelection")
-                        : t("sessionManager.selectAllFiltered")}
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="h-7 px-2 text-xs"
-                      onClick={() => setSelectedSessionKeys(new Set())}
-                      disabled={!selectedDeletableSessions.length || isDeleting}
-                    >
-                      {t("sessionManager.clearSelection")}
-                    </Button>
-                    <Button
-                      variant="destructive"
-                      size="sm"
-                      className="ml-auto h-7 gap-1.5 px-2 text-xs"
-                      onClick={() =>
-                        setDeleteTargets(selectedDeletableSessions)
-                      }
-                      disabled={!selectedDeletableSessions.length || isDeleting}
-                    >
-                      <Trash2 className="size-3.5" />
-                      {t("sessionManager.deleteSelected")}
-                    </Button>
-                  </div>
-                </div>
+                  <X className="h-3.5 w-3.5" />
+                </button>
               )}
-            </CardHeader>
-            <ScrollArea className="min-h-0 flex-1">
-              {isLoading ? (
-                <p className="p-4 text-center text-sm text-muted-foreground">
-                  {t("sessionManager.loadingSessions")}
-                </p>
-              ) : advancedMode ? (
-                <AdvancedSessionSearchResults
-                  response={advancedSearchMutation.data}
-                  terms={advancedTerms}
-                  isSearching={advancedSearchMutation.isPending}
-                  error={
-                    advancedSearchMutation.error
-                      ? extractErrorMessage(advancedSearchMutation.error)
-                      : undefined
-                  }
-                  onSelectHit={handleAdvancedHitSelect}
-                  onSelectSession={handleAdvancedSessionSelect}
-                />
-              ) : filteredSessions.length === 0 ? (
-                <p className="p-4 text-center text-sm text-muted-foreground">
-                  {t("sessionManager.noSessions")}
-                </p>
-              ) : (
-                <div
-                  ref={sessionListScrollRef}
-                  className="relative w-full"
-                  style={{ height: sessionListVirtualizer.getTotalSize() }}
-                >
-                  {sessionListVirtualizer
-                    .getVirtualItems()
-                    .map((virtualRow) => {
-                      const row = sessionListRows[virtualRow.index];
-                      if (!row) return null;
-                      return (
-                        <div
-                          key={virtualRow.key}
-                          ref={sessionListVirtualizer.measureElement}
-                          data-index={virtualRow.index}
-                          data-session-row={row.kind}
-                          className="absolute left-2 right-2 top-0"
-                          style={{
-                            transform: `translateY(${virtualRow.start}px)`,
-                          }}
-                        >
-                          {renderSessionListRow(row)}
-                        </div>
-                      );
-                    })}
-                </div>
-              )}
-            </ScrollArea>
-          </Card>
+            </div>
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label={t("sessionManager.refresh", { defaultValue: "刷新" })}
+              onClick={() => void sessionsQuery.refetch()}
+              disabled={sessionsQuery.isFetching}
+            >
+              <RefreshCw
+                className={cn(
+                  "h-4 w-4",
+                  sessionsQuery.isFetching && "animate-spin",
+                )}
+              />
+            </Button>
+            <Button
+              variant={selectionMode ? "secondary" : "ghost"}
+              size="icon"
+              aria-label={t("sessionManager.selectSessions", {
+                defaultValue: "选择会话",
+              })}
+              aria-pressed={selectionMode}
+              onClick={() => {
+                setSelectionMode((active) => !active);
+                setCheckedKeys(new Set());
+              }}
+            >
+              <CheckSquare className="h-4 w-4" />
+            </Button>
+          </div>
 
-          <Card className="flex min-h-0 flex-col overflow-hidden">
-            {!selectedSession ? (
-              <div className="flex flex-1 items-center justify-center p-6 text-sm text-muted-foreground">
-                {t("sessionManager.selectSession")}
-              </div>
-            ) : (
-              <>
-                <CardHeader className="flex-row items-start justify-between gap-3 border-b px-4 py-3">
-                  <div className="min-w-0 flex-1 space-y-2">
-                    <div className="flex items-center gap-2">
-                      <SessionProviderIcon
-                        providerId={selectedSession.providerId}
-                        size={18}
-                      />
-                      <CardTitle className="truncate text-base">
-                        {formatSessionTitle(selectedSession)}
-                      </CardTitle>
-                    </div>
-                    <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
-                      {selectedSession.lastActiveAt && (
-                        <span className="inline-flex items-center gap-1">
-                          <Clock className="size-3" />
-                          {formatTimestamp(selectedSession.lastActiveAt)}
-                        </span>
-                      )}
-                      {selectedSession.projectDir && (
-                        <span className="inline-flex items-center gap-1">
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <button
-                                type="button"
-                                aria-label={t("sessionManager.openProjectDir")}
-                                onClick={() =>
-                                  handleOpenProjectDir(
-                                    selectedSession.projectDir!,
-                                  )
-                                }
-                                className="flex items-center gap-1 transition-colors hover:text-foreground"
-                              >
-                                <FolderOpen className="size-3 shrink-0" />
-                                <span className="max-w-[200px] truncate">
-                                  {getBaseName(selectedSession.projectDir)}
-                                </span>
-                              </button>
-                            </TooltipTrigger>
-                            <TooltipContent side="bottom" className="max-w-xs">
-                              <p className="text-xs font-medium">
-                                {t("sessionManager.openProjectDir")}
-                              </p>
-                              <p className="break-all font-mono text-xs">
-                                {selectedSession.projectDir}
-                              </p>
-                            </TooltipContent>
-                          </Tooltip>
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <button
-                                type="button"
-                                aria-label={t("sessionManager.copyProjectDir")}
-                                onClick={() =>
-                                  void copyText(
-                                    selectedSession.projectDir!,
-                                    t("sessionManager.projectDirCopied"),
-                                  )
-                                }
-                                className="flex items-center transition-colors hover:text-foreground"
-                              >
-                                <Copy className="size-3 shrink-0" />
-                              </button>
-                            </TooltipTrigger>
-                            <TooltipContent side="bottom" className="max-w-xs">
-                              <p className="text-xs font-medium">
-                                {t("sessionManager.copyProjectDir")}
-                              </p>
-                              <p className="break-all font-mono text-xs">
-                                {selectedSession.projectDir}
-                              </p>
-                            </TooltipContent>
-                          </Tooltip>
-                        </span>
-                      )}
-                      {sessionModels?.length && (
-                        <span
-                          className="flex min-w-0 items-center gap-1"
-                          title={sessionModels.join(", ")}
-                        >
-                          <Cpu className="size-3 shrink-0" />
-                          <span className="max-w-[280px] truncate font-mono">
-                            {sessionModels.join(", ")}
-                          </span>
-                        </span>
-                      )}
-                    </div>
-                    {selectedSession.sourcePath && !minimalMode && (
-                      <div className="min-w-0 text-xs text-muted-foreground">
-                        <Tooltip>
-                          <TooltipTrigger asChild>
-                            <button
-                              type="button"
-                              aria-label={t("sessionManager.copySourcePath")}
-                              onClick={() =>
-                                void copyText(
-                                  selectedSession.sourcePath!,
-                                  t("sessionManager.sourcePathCopied"),
-                                )
-                              }
-                              className="inline-flex max-w-full items-center gap-1 transition-colors hover:text-foreground"
-                            >
-                              <FileText className="size-3 shrink-0" />
-                              <span className="max-w-[200px] truncate font-mono">
-                                {getBaseName(selectedSession.sourcePath)}
-                              </span>
-                            </button>
-                          </TooltipTrigger>
-                          <TooltipContent side="bottom" className="max-w-xs">
-                            <p className="break-all font-mono text-xs">
-                              {selectedSession.sourcePath}
-                            </p>
-                            <p className="mt-1 text-muted-foreground">
-                              {t("sessionManager.clickToCopyPath")}
-                            </p>
-                          </TooltipContent>
-                        </Tooltip>
-                      </div>
-                    )}
-                    {selectedSession.resumeCommand && !minimalMode && (
-                      <div className="flex min-w-0 items-center gap-2">
-                        <div
-                          className="min-w-0 flex-1 truncate rounded-md bg-muted/60 px-3 py-1.5 font-mono text-xs text-muted-foreground"
-                          title={selectedSession.resumeCommand}
-                        >
-                          {selectedSession.resumeCommand}
-                        </div>
-                        <Tooltip>
-                          <TooltipTrigger asChild>
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="icon"
-                              className="size-7 shrink-0"
-                              aria-label={t("sessionManager.copyCommand")}
-                              onClick={() =>
-                                void copyText(
-                                  selectedSession.resumeCommand!,
-                                  t("sessionManager.resumeCommandCopied"),
-                                )
-                              }
-                            >
-                              <Copy className="size-3.5" />
-                            </Button>
-                          </TooltipTrigger>
-                          <TooltipContent>
-                            {t("sessionManager.copyCommand")}
-                          </TooltipContent>
-                        </Tooltip>
-                      </div>
-                    )}
-                  </div>
-                  <div className="flex shrink-0 items-center gap-1">
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <Button
-                          size="icon"
-                          aria-label={t("sessionManager.export")}
-                          onClick={handleExportRequest}
-                          disabled={
-                            isExporting ||
-                            (promptBeforeExport
-                              ? !hasAnyExportableMessages
-                              : !hasExportableMessages)
-                          }
-                        >
-                          <Download
-                            className={
-                              isExporting ? "size-4 animate-pulse" : "size-4"
-                            }
-                          />
-                        </Button>
-                      </TooltipTrigger>
-                      <TooltipContent>
-                        {t("sessionManager.exportTooltip")}
-                      </TooltipContent>
-                    </Tooltip>
-                    {isDeletableSession(selectedSession) && (
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <Button
-                            variant="destructive"
-                            size="icon"
-                            aria-label={t("sessionManager.delete")}
-                            onClick={() => setDeleteTargets([selectedSession])}
-                            disabled={isDeleting}
-                          >
-                            <Trash2 className="size-4" />
-                          </Button>
-                        </TooltipTrigger>
-                        <TooltipContent>
-                          {t("sessionManager.deleteTooltip")}
-                        </TooltipContent>
-                      </Tooltip>
-                    )}
-                  </div>
-                </CardHeader>
-                <CardContent className="flex min-h-0 flex-1 p-0">
-                  <ScrollArea className="min-w-0 flex-1">
-                    {isLoadingMessages ? (
-                      <p className="p-4 text-center text-sm text-muted-foreground">
-                        {t("sessionManager.loadingMessages")}
-                      </p>
-                    ) : displayRows.length === 0 ? (
-                      <p className="p-4 text-center text-sm text-muted-foreground">
-                        {t("sessionManager.emptySession")}
-                      </p>
-                    ) : (
-                      <div
-                        ref={messageListScrollRef}
-                        className="relative w-full"
-                        style={{ height: messageVirtualizer.getTotalSize() }}
-                      >
-                        {messageVirtualizer
-                          .getVirtualItems()
-                          .map((virtualMessage) => {
-                            const row = displayRows[virtualMessage.index];
-                            if (!row) return null;
-                            return (
-                              <div
-                                key={virtualMessage.key}
-                                ref={messageVirtualizer.measureElement}
-                                data-index={virtualMessage.index}
-                                data-message-index={virtualMessage.index}
-                                className="absolute left-4 right-4 top-0"
-                                style={{
-                                  transform: `translateY(${virtualMessage.start}px)`,
-                                }}
-                              >
-                                {row.kind === "systemRun" ? (
-                                  <SystemMessageRun
-                                    groups={row.groups}
-                                    isActive={
-                                      activeMessageIndex ===
-                                      virtualMessage.index
-                                    }
-                                    expandedBlockOverrides={
-                                      expandedBlockOverrides
-                                    }
-                                    defaultExpandThinking={
-                                      sessionSettings?.defaultExpandThinking ??
-                                      false
-                                    }
-                                    defaultExpandTools={
-                                      sessionSettings?.defaultExpandTools ??
-                                      false
-                                    }
-                                    defaultExpandSystem={
-                                      sessionSettings?.defaultExpandSystem ??
-                                      false
-                                    }
-                                    renderMarkdown={
-                                      sessionSettings?.renderMarkdown ?? true
-                                    }
-                                    showModel={
-                                      sessionSettings?.showMessageModel ?? true
-                                    }
-                                    searchTerms={messageSearchTerms}
-                                    baseDir={selectedSession?.projectDir}
-                                    onCopy={handleCopyMessage}
-                                    onCopyCode={handleCopyCode}
-                                    onOpenLink={handleOpenLink}
-                                    onToggleBlock={toggleMessageBlock}
-                                  />
-                                ) : (
-                                  <SessionMessageItem
-                                    group={row.group}
-                                    isActive={
-                                      activeMessageIndex ===
-                                      virtualMessage.index
-                                    }
-                                    expandedBlockOverrides={
-                                      expandedBlockOverrides
-                                    }
-                                    defaultExpandThinking={
-                                      sessionSettings?.defaultExpandThinking ??
-                                      false
-                                    }
-                                    defaultExpandTools={
-                                      sessionSettings?.defaultExpandTools ??
-                                      false
-                                    }
-                                    defaultExpandSystem={
-                                      sessionSettings?.defaultExpandSystem ??
-                                      false
-                                    }
-                                    renderMarkdown={
-                                      sessionSettings?.renderMarkdown ?? true
-                                    }
-                                    showModel={
-                                      sessionSettings?.showMessageModel ?? true
-                                    }
-                                    searchTerms={messageSearchTerms}
-                                    baseDir={selectedSession?.projectDir}
-                                    onCopy={handleCopyMessage}
-                                    onCopyCode={handleCopyCode}
-                                    onOpenLink={handleOpenLink}
-                                    onToggleBlock={toggleMessageBlock}
-                                  />
-                                )}
-                              </div>
-                            );
-                          })}
-                      </div>
-                    )}
-                  </ScrollArea>
-                  <SessionTocSidebar
-                    items={tocItems}
-                    onItemClick={scrollToMessage}
-                  />
-                </CardContent>
-                <SessionTocDialog
-                  items={tocItems}
-                  onItemClick={scrollToMessage}
-                  open={tocDialogOpen}
-                  onOpenChange={setTocDialogOpen}
-                />
-              </>
-            )}
-          </Card>
+          <div className="flex items-center gap-2">
+            <Select value={providerFilter} onValueChange={setProviderFilter}>
+              <SelectTrigger
+                className="h-8 flex-1 text-caption"
+                aria-label={t("sessionManager.providerFilterTooltip", {
+                  defaultValue: "按来源筛选",
+                })}
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {providerOptions.map((option) => (
+                  <SelectItem key={option.id} value={option.id}>
+                    {option.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+
+            <Select
+              value={groupMode}
+              onValueChange={(value) => setGroupMode(value as GroupMode)}
+            >
+              <SelectTrigger
+                className="h-8 w-[104px] text-caption"
+                aria-label={t("sessionManager.groupMode", {
+                  defaultValue: "分组方式",
+                })}
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="time">
+                  {t("sessionManager.groupByTime", { defaultValue: "按时间" })}
+                </SelectItem>
+                <SelectItem value="project">
+                  {t("sessionManager.groupByProject", {
+                    defaultValue: "按项目",
+                  })}
+                </SelectItem>
+              </SelectContent>
+            </Select>
+
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label={t("sessionManager.viewOptions", {
+                    defaultValue: "显示选项",
+                  })}
+                >
+                  <Settings2 className="h-4 w-4" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuCheckboxItem
+                  checked={searchMode === "content"}
+                  onCheckedChange={(checked) =>
+                    setSearchMode(checked === true ? "content" : "metadata")
+                  }
+                  onSelect={(event) => event.preventDefault()}
+                >
+                  {t("sessionManager.searchMessageBody", {
+                    defaultValue: "搜索消息正文",
+                  })}
+                </DropdownMenuCheckboxItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+
+          {indexStatus?.running && (
+            <div className="text-badge text-fg-3">
+              {t("sessionManager.indexing", {
+                defaultValue: "索引中 {{processed}}/{{total}}",
+                processed: indexStatus.processed,
+                total: indexStatus.total,
+              })}
+            </div>
+          )}
+
+          {searchMode === "content" && (
+            <div className="text-badge text-fg-3">
+              {searchingContent
+                ? t("sessionManager.searching", { defaultValue: "正在搜索…" })
+                : indexStatus?.running
+                  ? t("sessionManager.indexing", {
+                      defaultValue: "索引中 {{processed}}/{{total}}",
+                      processed: indexStatus.processed,
+                      total: indexStatus.total,
+                    })
+                  : t("sessionManager.contentSearchHint", {
+                      defaultValue: "输入至少 2 个字符搜索消息正文",
+                    })}
+            </div>
+          )}
         </div>
-      </div>
-      <ConfirmDialog
-        isOpen={Boolean(deleteTargets)}
-        title={
-          deleteTargets && deleteTargets.length > 1
-            ? t("sessionManager.batchDeleteConfirmTitle")
-            : t("sessionManager.deleteConfirmTitle")
-        }
-        message={
-          deleteTargets && deleteTargets.length > 1
-            ? t("sessionManager.batchDeleteConfirmMessage", {
-                count: deleteTargets.length,
-              })
-            : deleteTargets?.[0]
-              ? t("sessionManager.deleteConfirmMessage", {
-                  title: formatSessionTitle(deleteTargets[0]),
-                  sessionId: deleteTargets[0].sessionId,
-                })
-              : ""
-        }
-        confirmText={
-          deleteTargets && deleteTargets.length > 1
-            ? t("sessionManager.batchDeleteConfirmAction")
-            : t("sessionManager.deleteConfirmAction")
-        }
-        pending={isDeleting}
-        onConfirm={() => void handleDeleteConfirm()}
-        onCancel={() => {
-          if (!isDeleting) setDeleteTargets(null);
-        }}
-      />
+
+        <div className="min-h-0 flex-1 overflow-y-auto p-2">
+          {sessionsQuery.isLoading ? (
+            <p className="p-4 text-caption text-fg-3">
+              {t("common.loading", { defaultValue: "加载中…" })}
+            </p>
+          ) : groups.length === 0 ? (
+            <p className="p-4 text-caption text-fg-3">
+              {t("sessionManager.empty", { defaultValue: "没有匹配的会话" })}
+            </p>
+          ) : (
+            groups.map((group) => (
+              <section key={group.key} className="mb-3">
+                <h2 className="px-2 pb-1 text-badge font-medium text-fg-3">
+                  {group.label}
+                  <span className="ms-1.5 text-fg-3/70">
+                    {group.sessions.length}
+                  </span>
+                </h2>
+                <div className="flex flex-col gap-0.5">
+                  {group.sessions.map((session) => {
+                    const key = sessionKey(session);
+                    const hit =
+                      contentHits[
+                        `${session.providerId}:${session.sourcePath ?? ""}`
+                      ];
+                    return (
+                      <div key={key} className="flex flex-col">
+                        <SessionItem
+                          session={session}
+                          active={key === selectedKey}
+                          selectionMode={selectionMode}
+                          checked={checkedKeys.has(key)}
+                          onSelect={() => setSelectedKey(key)}
+                          onToggleChecked={() => toggleChecked(key)}
+                        />
+                        {hit && searchMode === "content" && (
+                          <p className="px-3 pb-1 text-badge text-fg-3">
+                            {t("sessionManager.matchCount", {
+                              defaultValue: "{{count}} 处命中",
+                              count: hit.matchCount,
+                            })}
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            ))
+          )}
+        </div>
+
+        {selectionMode && (
+          <div className="flex shrink-0 items-center gap-2 border-t border-border p-2">
+            <span className="text-caption text-fg-2">
+              {t("sessionManager.selectedCount", {
+                defaultValue: "已选 {{count}} 个",
+                count: checkedKeys.size,
+              })}
+            </span>
+            <Button
+              variant="destructive"
+              size="sm"
+              className="ms-auto"
+              disabled={checkedKeys.size === 0 || deleting}
+              onClick={() =>
+                setDeleteTargets(
+                  checkedSessions.map((session) => ({
+                    providerId: session.providerId,
+                    sessionId: session.sessionId,
+                    sourcePath: session.sourcePath,
+                    title: session.title,
+                  })),
+                )
+              }
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              {t("sessionManager.delete", { defaultValue: "删除" })}
+            </Button>
+          </div>
+        )}
+      </aside>
+
+      <main className="flex min-w-0 flex-1 flex-col">
+        {selected ? (
+          <SessionReader
+            session={selected}
+            appName={getProviderLabel(selected.providerId, t)}
+            transcript={transcript}
+            listQuery={searchMode === "metadata" ? deferredQuery : ""}
+            initialFind={
+              searchMode === "content" && deferredQuery.trim()
+                ? { query: deferredQuery.trim() }
+                : undefined
+            }
+            minimalMode={minimalMode}
+            launchTerminal={null}
+            hasPrev={selectedIndex > 0}
+            hasNext={
+              selectedIndex >= 0 && selectedIndex < visibleSessions.length - 1
+            }
+            onPrev={() => {
+              if (selectedIndex > 0) {
+                setSelectedKey(sessionKey(visibleSessions[selectedIndex - 1]));
+              }
+            }}
+            onNext={() => {
+              if (
+                selectedIndex >= 0 &&
+                selectedIndex < visibleSessions.length - 1
+              ) {
+                setSelectedKey(sessionKey(visibleSessions[selectedIndex + 1]));
+              }
+            }}
+            onBack={() => setSelectedKey(null)}
+            onLaunch={() => undefined}
+            onCopy={copy}
+            onOpenTerminalSettings={() => undefined}
+            onReload={() => void transcript.refetch()}
+            onDelete={() => {
+              if (!deletable) return;
+              setDeleteTargets([
+                {
+                  providerId: selected.providerId,
+                  sessionId: selected.sessionId,
+                  sourcePath: selected.sourcePath,
+                  title: selected.title,
+                },
+              ]);
+            }}
+            onExportMarkdown={() => setExportOpen(true)}
+          />
+        ) : (
+          <div className="flex flex-1 flex-col items-center justify-center gap-2 p-8 text-center text-fg-3">
+            <FolderOpen className="h-8 w-8" strokeWidth={1.25} />
+            <p className="text-body">
+              {t("sessionManager.selectSession", {
+                defaultValue: "从左侧选择一个会话",
+              })}
+            </p>
+          </div>
+        )}
+      </main>
+
       <SessionExportDialog
-        open={exportDialogOpen}
-        options={exportOptions}
-        onOpenChange={setExportDialogOpen}
-        onConfirm={(options) => {
-          setExportDialogOpen(false);
-          void handleExportMarkdown(options);
+        open={exportOpen}
+        onOpenChange={setExportOpen}
+        session={selected}
+        building={false}
+        includeThinkingDefault={settings?.exportThinking ?? false}
+        includeToolInputsDefault={settings?.exportToolInputs ?? false}
+        includeToolOutputsDefault={settings?.exportToolOutputs ?? false}
+        includeSystemDefault={settings?.exportSystem ?? false}
+        includeModelDefault={settings?.exportModel ?? false}
+        preferredFormat={settings?.exportFormat ?? "session2md"}
+        onExport={async (format, options) => {
+          if (!selected) return;
+          const markdown = await buildExport(format, options);
+          const name = `${formatSessionTitle(selected).replace(/[\\/:*?"<>|]/g, "_")}.md`;
+          const saved = await sessionsApi.exportMarkdown(name, markdown);
+          if (saved) {
+            toast.success(
+              t("sessionManager.exported", {
+                defaultValue: "已导出到 {{path}}",
+                path: saved,
+              }),
+            );
+          }
         }}
       />
-    </TooltipProvider>
+
+      <Dialog
+        open={deleteTargets !== null}
+        onOpenChange={(open) => {
+          if (!open && !deleting) setDeleteTargets(null);
+        }}
+      >
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>
+              {t("sessionManager.confirmDeleteTitle", {
+                defaultValue: "删除会话？",
+              })}
+            </DialogTitle>
+            <DialogDescription>
+              {dshDelete
+                ? t("sessionManager.dshOfflineWarning", {
+                    defaultValue:
+                      "DeepSeek Harness 没有删除接口。此操作直接删除会话目录，请先退出正在写入该会话的 DSH 进程；workspace.json 的账目可能暂时残留，DSH 会自行修复投影缓存。",
+                  })
+                : t("sessionManager.confirmDeleteBody", {
+                    defaultValue: "此操作不可撤销，会话文件会从本机删除。",
+                  })}
+            </DialogDescription>
+          </DialogHeader>
+          {deleteTargets && deleteTargets.length > 1 && (
+            <p className="text-caption text-fg-2">
+              {t("sessionManager.deleteCount", {
+                defaultValue: "共 {{count}} 个会话",
+                count: deleteTargets.length,
+              })}
+            </p>
+          )}
+          <DialogFooter>
+            <Button
+              variant="ghost"
+              onClick={() => setDeleteTargets(null)}
+              disabled={deleting}
+            >
+              {t("common.cancel", { defaultValue: "取消" })}
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={() => deleteTargets && void handleDelete(deleteTargets)}
+              disabled={deleting}
+            >
+              {t("sessionManager.delete", { defaultValue: "删除" })}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
   );
+}
+
+interface Session2mdExportOptions {
+  includeThinking: boolean;
+  includeToolInputs: boolean;
+  includeToolOutputs: boolean;
+  includeSystem: boolean;
+  includeModel: boolean;
+}
+
+/**
+ * Session2md's original flat Markdown export: one `## User/Assistant/Tool/System`
+ * section per message. Tool call/result bodies come from the block text; when a
+ * block is truncated the full body is fetched through `get_session_block_content`.
+ */
+async function buildSession2mdMarkdown(
+  session: SessionMeta,
+  messages: SessionMessage[],
+  options: Session2mdExportOptions,
+  t: (key: string, options?: Record<string, unknown>) => string,
+): Promise<string> {
+  const lines: string[] = [
+    `# ${formatSessionTitle(session)}`,
+    "",
+    `- ${t("sessionManager.source", { defaultValue: "来源" })}: ${session.providerId}`,
+  ];
+  if (session.projectDir) {
+    lines.push(
+      `- ${t("sessionManager.projectDir", { defaultValue: "项目目录" })}: ${session.projectDir}`,
+    );
+  }
+  if (session.sessionId) {
+    lines.push(
+      `- ${t("sessionManager.sessionId", { defaultValue: "会话 ID" })}: ${session.sessionId}`,
+    );
+  }
+  lines.push("");
+
+  const fullText = async (
+    ref: NonNullable<
+      NonNullable<SessionMessage["blocks"]>[number] extends infer Block
+        ? Block extends { full?: infer Full }
+          ? Full
+          : never
+        : never
+    >,
+  ): Promise<string | undefined> => {
+    if (!session.sourcePath) return undefined;
+    try {
+      let offset: number | undefined;
+      let text = "";
+      for (let page = 0; page < 8; page += 1) {
+        const content = await sessionsApi.getBlockContent(
+          session.providerId,
+          session.sourcePath,
+          ref,
+          { offset },
+        );
+        text += content.text;
+        if (!content.truncated || content.nextOffset === undefined) break;
+        offset = content.nextOffset;
+      }
+      return text;
+    } catch {
+      return undefined;
+    }
+  };
+
+  for (const message of messages) {
+    const role = message.role === "tool" ? "Tool" : message.role;
+    if (role.toLowerCase() === "system" && !options.includeSystem) continue;
+    const roleLabel =
+      role === "user"
+        ? "User"
+        : role === "assistant"
+          ? "Assistant"
+          : role === "tool"
+            ? "Tool"
+            : "System";
+    const parts: string[] = [];
+    for (const block of message.blocks ?? []) {
+      switch (block.type) {
+        case "text":
+          parts.push(block.text);
+          break;
+        case "thinking":
+          if (!options.includeThinking) break;
+          parts.push(
+            `> ${(block.text || block.summary || "").replace(/\n/g, "\n> ")}`,
+          );
+          break;
+        case "tool_call":
+          if (!options.includeToolInputs) break;
+          parts.push(`\`\`\`\n${block.rawName}\n${block.inputPreview}\n\`\`\``);
+          break;
+        case "tool_result":
+          if (!options.includeToolOutputs) break;
+          parts.push(
+            block.truncated && block.full
+              ? ((await fullText(block.full)) ?? block.preview)
+              : block.preview,
+          );
+          break;
+        case "image":
+          parts.push(
+            `![${block.image.alt ?? "image"}](${block.image.source.kind === "local_file" ? block.image.source.path : ""})`,
+          );
+          break;
+        case "event":
+          if (block.text) parts.push(block.text);
+          break;
+        case "step":
+          break;
+      }
+    }
+    const body = parts.filter((part) => part.trim()).join("\n\n");
+    if (!body) continue;
+    lines.push(`## ${roleLabel}`, "", body, "");
+    if (options.includeModel && message.meta?.model) {
+      lines.push(`_${message.meta.model}_`, "");
+    }
+  }
+
+  return `${lines.join("\n").trimEnd()}\n`;
 }

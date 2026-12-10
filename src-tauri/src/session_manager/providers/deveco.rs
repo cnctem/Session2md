@@ -260,10 +260,12 @@ mod tests {
 
         assert!(messages.iter().any(|message| message.content == "hello"));
         assert!(messages.iter().any(|message| message.content == "answer"));
-        assert!(messages.iter().any(|message| {
-            message.kind == crate::session_manager::SessionMessageKind::Reasoning
-                && message.content == "think"
-        }));
+        assert!(messages.iter().any(|message| message.blocks.iter().any(|block| {
+            matches!(
+                block,
+                crate::session_manager::model::SessionBlock::Thinking { text, .. } if text == "think"
+            )
+        })));
     }
 
     #[test]

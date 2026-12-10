@@ -1,4 +1,6 @@
 use serde_json::Value;
+
+use crate::session_manager::SessionMessage;
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -133,34 +135,56 @@ pub fn messages_from_parts(
     source_role: &str,
     parts: &[ContentPart],
     ts: Option<i64>,
-) -> Vec<crate::session_manager::SessionMessage> {
-    use crate::session_manager::SessionMessageKind;
+) -> Vec<SessionMessage> {
+    use super::blocks::{self, ToolSource};
+    use crate::session_manager::model::{SessionBlock, ToolStatus};
 
     let source_role = normalize_role(source_role);
     let mut messages = Vec::new();
 
     for part in parts {
-        let (role, mut kind) = match part.kind {
-            ContentPartKind::Text | ContentPartKind::Attachment => {
-                (source_role, SessionMessageKind::Text)
-            }
-            ContentPartKind::Reasoning => (source_role, SessionMessageKind::Reasoning),
-            ContentPartKind::ToolCall => ("tool", SessionMessageKind::ToolCall),
-            ContentPartKind::ToolResult => ("tool", SessionMessageKind::ToolResult),
-            ContentPartKind::System => ("system", SessionMessageKind::Text),
-        };
-        if role == "tool" && matches!(kind, SessionMessageKind::Text) {
-            kind = SessionMessageKind::ToolResult;
+        if part.content.trim().is_empty() {
+            continue;
         }
-        super::push_message_part(
-            &mut messages,
-            role,
-            &part.content,
-            kind,
-            ts,
-            part.tool_call_id.clone(),
-            part.tool_name.clone(),
-        );
+        let (role, block) = match part.kind {
+            ContentPartKind::Text | ContentPartKind::Attachment => {
+                (source_role, SessionBlock::text(part.content.trim()))
+            }
+            ContentPartKind::Reasoning => (
+                source_role,
+                blocks::thinking_block(&part.content, None, None, || None),
+            ),
+            ContentPartKind::ToolCall => {
+                let input = serde_json::from_str::<Value>(part.content.trim())
+                    .unwrap_or_else(|_| Value::String(part.content.trim().to_string()));
+                let raw_name = part.tool_name.as_deref().unwrap_or("tool");
+                (
+                    "tool",
+                    blocks::tool_call_block(
+                        ToolSource::Generic,
+                        part.tool_call_id.clone().unwrap_or_default(),
+                        raw_name,
+                        &input,
+                        || None,
+                    ),
+                )
+            }
+            ContentPartKind::ToolResult => (
+                "tool",
+                blocks::tool_result_block(
+                    part.tool_call_id.clone().unwrap_or_default(),
+                    ToolStatus::Success,
+                    part.content.trim(),
+                    || None,
+                ),
+            ),
+            ContentPartKind::System => ("system", SessionBlock::text(part.content.trim())),
+        };
+        let mut message = SessionMessage::from_blocks(role, ts, vec![block]);
+        if role == "system" {
+            message.injected = true;
+        }
+        messages.push(message);
     }
     messages
 }
@@ -712,25 +736,20 @@ mod tests {
             ]),
             None,
         );
+        use crate::session_manager::model::SessionBlock;
+
         assert_eq!(messages.len(), 3);
         assert_eq!(messages[0].role, "assistant");
-        assert_eq!(
-            messages[0].kind,
-            crate::session_manager::SessionMessageKind::Reasoning
-        );
-        assert_eq!(messages[0].content, "reasoning");
-        assert_eq!(
-            messages[1].kind,
-            crate::session_manager::SessionMessageKind::Text
-        );
+        assert!(matches!(
+            messages[0].blocks[0],
+            SessionBlock::Thinking { ref text, .. } if text == "reasoning"
+        ));
         assert_eq!(messages[1].content, "answer");
         assert_eq!(messages[2].role, "tool");
-        assert_eq!(
-            messages[2].kind,
-            crate::session_manager::SessionMessageKind::ToolCall
-        );
-        assert_eq!(messages[2].tool_name.as_deref(), Some("read"));
-        assert_eq!(messages[2].content, "{}");
+        assert!(matches!(
+            messages[2].blocks[0],
+            SessionBlock::ToolCall { ref raw_name, .. } if raw_name == "read"
+        ));
     }
 
     #[test]
@@ -744,10 +763,18 @@ mod tests {
             None,
         );
 
+        use crate::session_manager::model::SessionBlock;
+
         assert_eq!(messages.len(), 2);
-        assert_eq!(messages[0].tool_name.as_deref(), Some("search"));
-        assert_eq!(messages[0].tool_call_id.as_deref(), Some("call-1"));
-        assert_eq!(messages[1].content, "found");
-        assert_eq!(messages[1].tool_call_id.as_deref(), Some("call-1"));
+        assert!(matches!(
+            messages[0].blocks[0],
+            SessionBlock::ToolCall { ref raw_name, ref id, .. }
+                if raw_name == "search" && id == "call-1"
+        ));
+        assert!(matches!(
+            messages[1].blocks[0],
+            SessionBlock::ToolResult { ref call_id, ref preview, .. }
+                if call_id == "call-1" && preview == "found"
+        ));
     }
 }

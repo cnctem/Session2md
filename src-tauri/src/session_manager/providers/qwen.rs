@@ -115,7 +115,6 @@ fn parse_session(path: &Path) -> Result<SessionMeta, String> {
         source_path: Some(path.display().to_string()),
         resume_command: None,
         can_delete: false,
-        models: None,
     })
 }
 
@@ -149,13 +148,11 @@ mod tests {
         let messages = load_messages(&path).expect("messages");
         assert_eq!(messages[0].content, "hello");
         assert_eq!(messages.len(), 3);
-        assert!(messages.iter().any(|message| {
-            message.kind == crate::session_manager::SessionMessageKind::Text
-                && message.content == "answer"
-        }));
-        assert!(messages.iter().any(|message| {
-            message.kind == crate::session_manager::SessionMessageKind::Reasoning
-                && message.content == "hidden"
-        }));
+        assert!(messages.iter().any(|message| message.blocks.iter().any(|block| {
+            matches!(block, crate::session_manager::model::SessionBlock::Text { text, .. } if text == "answer")
+        })));
+        assert!(messages.iter().any(|message| message.blocks.iter().any(|block| {
+            matches!(block, crate::session_manager::model::SessionBlock::Thinking { text, .. } if text == "hidden")
+        })));
     }
 }

@@ -65,7 +65,25 @@ export const SESSION_PROVIDER_ICON_ASSETS = {
       '<svg height="1em" style="flex:none;line-height:1" viewBox="0 0 800 800" width="1em" xmlns="http://www.w3.org/2000/svg"><title>Pi</title><path fill="currentColor" fill-rule="evenodd" d="M165.29 165.29H517.36V400H400V517.36H282.65V634.72H165.29ZM282.65 282.65V400H400V282.65Z"/><path fill="currentColor" d="M517.36 400H634.72V634.72H517.36Z"/></svg>',
   },
   cursor: { kind: "svg", name: "Cursor", content: cursorSvg },
-  antigravity: { kind: "svg", name: "Antigravity", content: antigravitySvg },
+  agy: { kind: "svg", name: "Antigravity", content: antigravitySvg },
+  codebuddy: {
+    kind: "svg",
+    name: "CodeBuddy",
+    content:
+      '<svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="currentColor" fill-opacity=".14"/><text x="12" y="16" text-anchor="middle" font-family="sans-serif" font-size="10" font-weight="700" fill="currentColor">CB</text></svg>',
+  },
+  copilot: {
+    kind: "svg",
+    name: "GitHub Copilot CLI",
+    content:
+      '<svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="currentColor" fill-opacity=".14"/><text x="12" y="16" text-anchor="middle" font-family="sans-serif" font-size="10" font-weight="700" fill="currentColor">GH</text></svg>',
+  },
+  omp: {
+    kind: "svg",
+    name: "Oh My Pi",
+    content:
+      '<svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="currentColor" fill-opacity=".14"/><text x="12" y="16" text-anchor="middle" font-family="sans-serif" font-size="9" font-weight="700" fill="currentColor">OMP</text></svg>',
+  },
   reasonix: {
     kind: "svg",
     name: "Reasonix",

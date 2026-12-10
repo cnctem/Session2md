@@ -27,12 +27,22 @@ const buttonVariants = cva(
         mcp: "bg-emerald-500 text-white hover:bg-emerald-600 dark:bg-emerald-600 dark:hover:bg-emerald-700",
         // 链接按钮
         link: "text-blue-500 underline-offset-4 hover:underline dark:text-blue-400",
+        // Reader / v7 aliases
+        solid:
+          "border border-transparent bg-action font-semibold text-action-fg hover:bg-action-hover",
+        neutral:
+          "border border-border-strong bg-surface text-fg-1 hover:bg-subtle disabled:opacity-100 disabled:border-border disabled:bg-transparent disabled:text-fg-3",
+        quiet: "border border-transparent text-fg-1 hover:bg-subtle",
       },
       size: {
         default: "h-9 px-4 py-2",
         sm: "h-8 rounded-md px-3 text-xs",
         lg: "h-10 rounded-md px-8",
         icon: "h-9 w-9 p-1.5",
+        regular: "h-control rounded-control px-3.5 text-body font-medium",
+        compact: "h-control-sm rounded-control px-3 text-body font-medium",
+        "icon-compact":
+          "h-control-sm w-control-sm rounded-control p-0 text-fg-2",
       },
     },
     defaultVariants: {

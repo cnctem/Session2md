@@ -95,3 +95,53 @@ export function formatTokensShort(
   if (value >= 1e3) return `${(value / 1e3).toFixed(decimals)}K`;
   return value.toLocaleString();
 }
+
+/**
+ * 表格和指标卡里的 Token 数：1 万以下写全，以上压成最多 3 位有效数字
+ * （48.2K、189K、18.2M）。
+ */
+export function formatTokensCompact(value: unknown, locale?: string): string {
+  const num = parseFiniteNumber(value);
+  if (num == null) return "--";
+  const abs = Math.abs(num);
+  if (abs < 10_000) {
+    return new Intl.NumberFormat(locale).format(Math.round(num));
+  }
+  const units: Array<[number, string]> = [
+    [1e9, "B"],
+    [1e6, "M"],
+    [1e3, "K"],
+  ];
+  for (let i = 0; i < units.length; i++) {
+    const [size, suffix] = units[i];
+    if (abs >= size) {
+      const scaled = Number((num / size).toPrecision(3));
+      if (Math.abs(scaled) >= 1000 && i > 0) {
+        const [biggerSize, biggerSuffix] = units[i - 1];
+        return `${Number((num / biggerSize).toPrecision(3))}${biggerSuffix}`;
+      }
+      return `${scaled}${suffix}`;
+    }
+  }
+  return String(num);
+}
+
+export interface MoneyDisplay {
+  currency: string;
+  rate: number;
+}
+
+/** USD display preset used by the session reader. */
+export const USD_DISPLAY: MoneyDisplay = { currency: "USD", rate: 1 };
+
+/** Compact money for inline metadata (`$0.012`, `$12.30`, `$1.2k`). */
+export function formatMoneyCompact(usd: number, display: MoneyDisplay): string {
+  const value = usd * display.rate;
+  if (!Number.isFinite(value)) return "--";
+  const abs = Math.abs(value);
+  const prefix = display.currency === "USD" ? "$" : "";
+  if (abs >= 1000) return `${prefix}${(value / 1000).toFixed(1)}k`;
+  if (abs >= 1) return `${prefix}${value.toFixed(2)}`;
+  if (abs >= 0.01) return `${prefix}${value.toFixed(3)}`;
+  return `${prefix}${value.toFixed(4)}`;
+}

@@ -96,6 +96,15 @@ vi.mock("react-i18next", async (importOriginal) => {
             "sessionSettings.messagePreview.showMessageModel.description":
               "Show model description",
             "sessionSettings.exportContent.title": "Markdown Export Content",
+            "sessionSettings.exportContent.format.label": "Export format",
+            "sessionSettings.exportContent.format.description":
+              "Choose the export format",
+            "sessionSettings.exportContent.format.reader": "Reader",
+            "sessionSettings.search.title": "Session Search",
+            "sessionSettings.search.description": "Search settings",
+            "sessionSettings.search.body.label": "Search message body",
+            "sessionSettings.search.body.description": "Body search description",
+            "sessionSettings.search.saveFailed": "Save search failed",
             "sessionSettings.exportContent.description": "Export options",
             "sessionSettings.exportContent.promptBeforeExport.label":
               "Ask before every export",
@@ -199,10 +208,8 @@ const snapshot = {
   exportToolInputs: false,
   exportToolOutputs: false,
   exportSystem: false,
-  defaultExpandThinking: false,
-  defaultExpandTools: false,
-  defaultExpandSystem: false,
-  renderMarkdown: true,
+  sessionContentSearchEnabled: true,
+  exportFormat: "session2md",
   resolvedDirectories: Object.fromEntries(
     SESSION_DIRECTORY_IDS.map((id) => [id, `/home/mock/${id}`]),
   ) as Record<(typeof SESSION_DIRECTORY_IDS)[number], string>,
@@ -233,10 +240,8 @@ describe("Session2mdSettingsPage", () => {
       exportToolInputs: next.exportToolInputs,
       exportToolOutputs: next.exportToolOutputs,
       exportSystem: next.exportSystem,
-      defaultExpandThinking: next.defaultExpandThinking,
-      defaultExpandTools: next.defaultExpandTools,
-      defaultExpandSystem: next.defaultExpandSystem,
-      renderMarkdown: next.renderMarkdown,
+      sessionContentSearchEnabled: next.sessionContentSearchEnabled,
+      exportFormat: next.exportFormat,
     }));
   });
 
@@ -319,10 +324,8 @@ describe("Session2mdSettingsPage", () => {
         exportToolInputs: false,
         exportToolOutputs: false,
         exportSystem: false,
-        defaultExpandThinking: false,
-        defaultExpandTools: false,
-        defaultExpandSystem: false,
-        renderMarkdown: true,
+        sessionContentSearchEnabled: true,
+        exportFormat: "session2md",
       }),
     );
     await waitFor(() =>
@@ -403,10 +406,8 @@ describe("Session2mdSettingsPage", () => {
         exportToolInputs: false,
         exportToolOutputs: false,
         exportSystem: false,
-        defaultExpandThinking: false,
-        defaultExpandTools: false,
-        defaultExpandSystem: false,
-        renderMarkdown: true,
+        sessionContentSearchEnabled: true,
+        exportFormat: "session2md",
       }),
     );
   });
@@ -434,10 +435,8 @@ describe("Session2mdSettingsPage", () => {
         exportToolInputs: false,
         exportToolOutputs: false,
         exportSystem: false,
-        defaultExpandThinking: false,
-        defaultExpandTools: false,
-        defaultExpandSystem: false,
-        renderMarkdown: true,
+        sessionContentSearchEnabled: true,
+        exportFormat: "session2md",
       }),
     );
   });
@@ -456,10 +455,8 @@ describe("Session2mdSettingsPage", () => {
         exportToolInputs: false,
         exportToolOutputs: false,
         exportSystem: false,
-        defaultExpandThinking: false,
-        defaultExpandTools: false,
-        defaultExpandSystem: false,
-        renderMarkdown: true,
+        sessionContentSearchEnabled: true,
+        exportFormat: "session2md",
       }),
     );
 
@@ -474,10 +471,8 @@ describe("Session2mdSettingsPage", () => {
         exportToolInputs: false,
         exportToolOutputs: false,
         exportSystem: false,
-        defaultExpandThinking: false,
-        defaultExpandTools: false,
-        defaultExpandSystem: false,
-        renderMarkdown: true,
+        sessionContentSearchEnabled: true,
+        exportFormat: "session2md",
       }),
     );
   });
@@ -498,10 +493,8 @@ describe("Session2mdSettingsPage", () => {
         exportToolInputs: false,
         exportToolOutputs: false,
         exportSystem: false,
-        defaultExpandThinking: false,
-        defaultExpandTools: false,
-        defaultExpandSystem: false,
-        renderMarkdown: true,
+        sessionContentSearchEnabled: true,
+        exportFormat: "session2md",
       }),
     );
   });
@@ -542,157 +535,10 @@ describe("Session2mdSettingsPage", () => {
         exportToolInputs: false,
         exportToolOutputs: false,
         exportSystem: false,
-        defaultExpandThinking: false,
-        defaultExpandTools: false,
-        defaultExpandSystem: false,
-        renderMarkdown: true,
+        sessionContentSearchEnabled: true,
+        exportFormat: "session2md",
       }),
     );
-  });
-
-  it("saves default expansion options independently", async () => {
-    renderWithProviders(<Session2mdSettingsPage />);
-
-    fireEvent.click(
-      await screen.findByRole("switch", {
-        name: "Expand thinking by default",
-      }),
-    );
-    await waitFor(() =>
-      expect(settingsApiMock.save).toHaveBeenLastCalledWith({
-        directoryOverrides: {},
-        hiddenProviders: [],
-        autoCheckUpdates: true,
-        promptBeforeExport: true,
-        exportThinking: false,
-        exportToolInputs: false,
-        exportToolOutputs: false,
-        exportSystem: false,
-        defaultExpandThinking: true,
-        defaultExpandTools: false,
-        defaultExpandSystem: false,
-        renderMarkdown: true,
-      }),
-    );
-  });
-
-  it("defaults Markdown rendering on and saves it independently", async () => {
-    renderWithProviders(<Session2mdSettingsPage />);
-
-    const renderMarkdown = await screen.findByRole("switch", {
-      name: "Render Markdown",
-    });
-    expect(renderMarkdown).toBeChecked();
-
-    fireEvent.click(renderMarkdown);
-    await waitFor(() =>
-      expect(settingsApiMock.save).toHaveBeenLastCalledWith({
-        directoryOverrides: {},
-        hiddenProviders: [],
-        autoCheckUpdates: true,
-        promptBeforeExport: true,
-        exportThinking: false,
-        exportToolInputs: false,
-        exportToolOutputs: false,
-        exportSystem: false,
-        defaultExpandThinking: false,
-        defaultExpandTools: false,
-        defaultExpandSystem: false,
-        renderMarkdown: false,
-      }),
-    );
-  });
-
-  it("groups preview switches and places export switches before agent visibility", async () => {
-    renderWithProviders(<Session2mdSettingsPage />);
-
-    const exportTitle = await screen.findByText("Markdown Export Content");
-    const messagePreviewTitle = screen.getByText("Message Preview");
-    const agentTitle = screen.getByText("Agent Visibility");
-
-    expect(
-      messagePreviewTitle.compareDocumentPosition(exportTitle) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
-    expect(
-      exportTitle.compareDocumentPosition(agentTitle) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
-
-    expect(screen.queryByText("Default Expansion")).not.toBeInTheDocument();
-
-    const renderMarkdown = screen.getByRole("switch", {
-      name: "Render Markdown",
-    });
-    const expandThinking = screen.getByRole("switch", {
-      name: "Expand thinking by default",
-    });
-    const expandTools = screen.getByRole("switch", {
-      name: "Expand tools by default",
-    });
-    const expandSystem = screen.getByRole("switch", {
-      name: "Expand system by default",
-    });
-    const showMessageModel = screen.getByRole("switch", {
-      name: "Show model on replies",
-    });
-    const previewSwitches = [
-      renderMarkdown,
-      expandThinking,
-      expandTools,
-      expandSystem,
-      showMessageModel,
-    ];
-    previewSwitches.slice(0, -1).forEach((current, index) => {
-      expect(
-        current.compareDocumentPosition(previewSwitches[index + 1]) &
-          Node.DOCUMENT_POSITION_FOLLOWING,
-      ).toBeTruthy();
-    });
-
-    const promptBeforeExport = screen.getByRole("switch", {
-      name: "Ask before every export",
-    });
-    const includeThinking = screen.getByRole("switch", {
-      name: /Include thinking/,
-    });
-    const includeSystem = screen.getByRole("switch", {
-      name: "Include system messages",
-    });
-    const includeToolOutputs = screen.getByRole("switch", {
-      name: /Include tool output/,
-    });
-    const includeModel = screen.getByRole("switch", {
-      name: "Include model IDs",
-    });
-    expect(
-      exportTitle.compareDocumentPosition(includeThinking) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
-    expect(
-      includeToolOutputs.compareDocumentPosition(includeSystem) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
-    expect(
-      promptBeforeExport.compareDocumentPosition(includeThinking) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
-    expect(
-      includeSystem.compareDocumentPosition(includeModel) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
-    expect(
-      screen.getByRole("switch", { name: /Include tool arguments/ }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("switch", { name: /Include tool output/ }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("switch", { name: "Expand tools by default" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("switch", { name: "Expand system by default" }),
-    ).toBeInTheDocument();
   });
 
   it("exposes the DeepSeek Harness source directory", async () => {
