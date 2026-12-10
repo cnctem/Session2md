@@ -63,17 +63,6 @@ import {
   type TurnChapter,
 } from "./turns";
 
-/** 「展开全部过程」偏好（与会话列表的分组方式一样存在 localStorage） */
-const EXPAND_ALL_STORAGE_KEY = "cc-switch.sessionReader.expandTimelines";
-
-const readExpandAll = () => {
-  try {
-    return window.localStorage.getItem(EXPAND_ALL_STORAGE_KEY) === "1";
-  } catch {
-    return false;
-  }
-};
-
 const EMPTY_OVERRIDES: ReadonlyMap<string, boolean> = new Map();
 
 /** 会话标题：会话自带标题 → 第一条提问 → 项目目录名 → 会话 ID 前 8 位 */
@@ -138,8 +127,12 @@ const isEditableTarget = (target: EventTarget | null) => {
 export interface SessionReaderProps {
   session: SessionMeta;
   appName: string;
-  /** 极简模式：默认只看对话，不展开执行过程 */
-  minimalMode?: boolean;
+  /** 顶栏的全局视图筛选：全部 / 对话 / 改动 */
+  filter?: ReaderFilter;
+  /** 顶栏的全局「展开全部过程」 */
+  expandAll?: boolean;
+  /** 顶栏的全局「显示注入的上下文」 */
+  showInjected?: boolean;
   transcript: SessionTranscriptResult;
   /** 列表的搜索词：阅读页里照样高亮 */
   listQuery: string;
@@ -171,7 +164,9 @@ export interface SessionReaderProps {
 export function SessionReader({
   session,
   appName,
-  minimalMode = false,
+  filter = "all",
+  expandAll = false,
+  showInjected = false,
   transcript,
   listQuery,
   initialFind,
@@ -198,13 +193,6 @@ export function SessionReader({
   // 离开阅读页时立即释放缓存的会话图片 Blob URL，避免常驻 WebView 内存
   useEffect(() => () => clearSessionImageCache(), []);
 
-  const [filter, setFilter] = useState<ReaderFilter>(
-    minimalMode ? "conversation" : "all",
-  );
-  const [expandAll, setExpandAll] = useState(() =>
-    minimalMode ? false : readExpandAll(),
-  );
-  const [showInjected, setShowInjected] = useState(false);
   const [includeThinking, setIncludeThinking] = useState(false);
   const [turnOverrides, setTurnOverrides] = useState(EMPTY_OVERRIDES);
   const [stepOverrides, setStepOverrides] = useState(EMPTY_OVERRIDES);
@@ -422,22 +410,16 @@ export function SessionReader({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [rows, scrollToRow, virtualizer]);
 
+  // 顶栏切换「展开全部过程」时清掉逐轮的手动开合，免得部分轮不跟随
+  useEffect(() => {
+    setTurnOverrides(EMPTY_OVERRIDES);
+  }, [expandAll]);
+
   const toggleTurn = useCallback((key: string, expanded: boolean) => {
     setTurnOverrides((current) => new Map(current).set(key, !expanded));
   }, []);
   const toggleStep = useCallback((id: string, expanded: boolean) => {
     setStepOverrides((current) => new Map(current).set(id, !expanded));
-  }, []);
-
-  const handleExpandAll = useCallback((value: boolean) => {
-    setExpandAll(value);
-    // 切换「展开全部」时清掉逐轮的手动开合，免得部分轮不跟随
-    setTurnOverrides(EMPTY_OVERRIDES);
-    try {
-      window.localStorage.setItem(EXPAND_ALL_STORAGE_KEY, value ? "1" : "0");
-    } catch {
-      // 隐私模式等写不了 localStorage：只在本次生效
-    }
   }, []);
 
   const exportOptions = useMemo(
@@ -801,34 +783,22 @@ export function SessionReader({
           launchTerminal={launchTerminal}
           hasPrev={hasPrev}
           hasNext={hasNext}
-          canCopyMarkdown={!failed && turns.length > 0}
-          includeThinking={includeThinking}
-          onIncludeThinkingChange={setIncludeThinking}
           onPrev={onPrev}
           onNext={onNext}
           onBack={onBack}
           onLaunch={onLaunch}
           onCopy={onCopy}
-          onCopyMarkdown={copyMarkdown}
-          onExportMarkdown={exportMarkdownFile}
           onOpenTerminalSettings={onOpenTerminalSettings}
-          onReload={onReload}
-          onDelete={onDelete}
         />
         <SessionReaderToolbar
           session={session}
+          title={title}
           failed={failed}
           turnIndex={turnIndex}
           messageCount={messages.length}
           model={model}
           progress={progress}
           noResumeReason={noResumeReason}
-          filter={filter}
-          onFilterChange={setFilter}
-          expandAll={expandAll}
-          onExpandAllChange={handleExpandAll}
-          showInjected={showInjected}
-          onShowInjectedChange={setShowInjected}
           outlineOpen={outlineOpen}
           onToggleOutline={toggleOutline}
           find={{
@@ -847,6 +817,13 @@ export function SessionReader({
           }}
           onStepFind={stepFind}
           onExportMarkdown={exportMarkdownFile}
+          includeThinking={includeThinking}
+          onIncludeThinkingChange={setIncludeThinking}
+          canCopyMarkdown={!failed && turns.length > 0}
+          onCopy={onCopy}
+          onCopyMarkdown={copyMarkdown}
+          onReload={onReload}
+          onDelete={onDelete}
         />
         <div className="flex min-h-0 flex-1">
           <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">

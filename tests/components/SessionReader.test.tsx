@@ -13,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { buildInputDiff } from "@/components/sessions/reader/SessionDiff";
 import { SessionReader } from "@/components/sessions/reader/SessionReader";
+import type { ReaderFilter } from "@/components/sessions/reader/turns";
 import { sessionsApi } from "@/lib/api/sessions";
 import {
   clearSessionImageCache,
@@ -67,6 +68,11 @@ const renderReader = (
   providerId: string,
   messages: SessionMessage[],
   sessionOverrides: Partial<SessionMeta> = {},
+  view: {
+    filter?: ReaderFilter;
+    expandAll?: boolean;
+    showInjected?: boolean;
+  } = {},
 ): ReturnType<typeof render> => {
   const client = createTestQueryClient();
   const ui: ReactElement = (
@@ -77,6 +83,9 @@ const renderReader = (
         transcript={transcriptOf(messages)}
         listQuery=""
         launchTerminal={null}
+        filter={view.filter}
+        expandAll={view.expandAll}
+        showInjected={view.showInjected}
         hasPrev={false}
         hasNext={false}
         onPrev={vi.fn()}
@@ -690,12 +699,14 @@ describe("SessionReader", () => {
     expect(content).toContain("cargo build 一直报 tokio_util 找不到");
   });
 
-  it("全部 / 对话 / 改动 三选一", () => {
-    renderReader("claude", fixtures.claude);
-    fireEvent.click(screen.getByRole("button", { name: "对话" }));
-    expect(screen.getByRole("button", { name: "对话" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
+  it("视图筛选：对话 / 改动（全局开关由顶栏控制）", () => {
+    const view = renderReader(
+      "claude",
+      fixtures.claude,
+      {},
+      {
+        filter: "conversation",
+      },
     );
     expect(
       screen.queryByRole("button", { name: /Bash\(/ }),
@@ -703,23 +714,14 @@ describe("SessionReader", () => {
     expect(
       within(conversation()).getByText(/cargo build 一直报 tokio_util 找不到/),
     ).toBeInTheDocument();
+    view.unmount();
 
-    fireEvent.click(screen.getByRole("button", { name: "改动" }));
-    expect(screen.getByRole("button", { name: "对话" })).toHaveAttribute(
-      "aria-pressed",
-      "false",
-    );
+    renderReader("claude", fixtures.claude, {}, { filter: "changes" });
     expect(stepButton(/Update\(Cargo\.toml\)/)).toBeInTheDocument();
     expect(stepButton(/Write\(CHANGELOG\.md\)/)).toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: /Bash\(/ }),
     ).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "全部" }));
-    expect(screen.getByRole("button", { name: "全部" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
   });
 
   it("复制 Markdown 含步骤列表，默认不含思考", async () => {
@@ -773,14 +775,13 @@ describe("SessionReader", () => {
     ).toHaveTextContent("tokio = ");
   });
 
-  it("显示注入的上下文（默认隐藏）", async () => {
-    renderReader("codex", fixtures.codex);
+  it("显示注入的上下文（默认隐藏，全局开关打开后显示）", () => {
+    const view = renderReader("codex", fixtures.codex);
     expect(screen.queryByText(/上下文 · /)).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "显示选项" }));
-    await userEvent.click(
-      await screen.findByRole("menuitemcheckbox", { name: "显示注入的上下文" }),
-    );
-    expect((await screen.findAllByText(/上下文 · /)).length).toBeGreaterThan(0);
+    view.unmount();
+
+    renderReader("codex", fixtures.codex, {}, { showInjected: true });
+    expect(screen.getAllByText(/上下文 · /).length).toBeGreaterThan(0);
   });
 
   it("流式加载中先显示已到的轮次与进度", () => {

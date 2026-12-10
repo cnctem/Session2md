@@ -52,7 +52,11 @@ import type { SessionContentHit, SessionMessage, SessionMeta } from "@/types";
 
 import { SessionItem } from "./SessionItem";
 import { SessionReader } from "./reader/SessionReader";
-import { buildTurns, type SessionTurn } from "./reader/turns";
+import {
+  buildTurns,
+  type ReaderFilter,
+  type SessionTurn,
+} from "./reader/turns";
 import { transcriptToMarkdown } from "./reader/exportMarkdown";
 import { getAgentReaderStyle } from "./reader/agentStyles";
 import { useReaderT } from "./reader/i18n";
@@ -105,11 +109,18 @@ const matchesQuery = (session: SessionMeta, query: string) => {
 };
 
 interface SessionManagerPageProps {
-  minimalMode?: boolean;
+  /** 顶栏的全局视图筛选：全部 / 对话 / 改动 */
+  filter?: ReaderFilter;
+  /** 顶栏的全局「展开全部过程」 */
+  expandAll?: boolean;
+  /** 顶栏的全局「显示注入的上下文」 */
+  showInjected?: boolean;
 }
 
 export function SessionManagerPage({
-  minimalMode = false,
+  filter = "all",
+  expandAll = false,
+  showInjected = false,
 }: SessionManagerPageProps = {}) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
@@ -643,7 +654,9 @@ export function SessionManagerPage({
                 ? { query: deferredQuery.trim() }
                 : undefined
             }
-            minimalMode={minimalMode}
+            filter={filter}
+            expandAll={expandAll}
+            showInjected={showInjected}
             launchTerminal={null}
             hasPrev={selectedIndex > 0}
             hasNext={

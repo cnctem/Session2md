@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
-import { toast } from "sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import App from "@/App";
 import { Session2mdSettingsPage } from "@/components/session-settings/Session2mdSettingsPage";
@@ -25,10 +25,13 @@ vi.mock("react-i18next", async (importOriginal) => {
         (
           ({
             "common.settings": "Settings",
-            "common.minimalMode": "Minimal mode",
-            "common.minimalModeDescription": "Show only user and AI text",
-            "common.minimalModeEnabled": "Minimal mode enabled",
-            "common.minimalModeDisabled": "Minimal mode disabled",
+            "sessionManager.reader.filterLabel": "View",
+            "sessionManager.reader.filterAll": "All",
+            "sessionManager.reader.filterChat": "Chat",
+            "sessionManager.reader.filterChanges": "Changes",
+            "sessionManager.reader.viewOptions": "Display options",
+            "sessionManager.reader.expandAllTimelines": "Expand all timelines",
+            "sessionManager.reader.injectedToggle": "Show injected context",
             "common.about": "About",
             "common.version": "Version",
             "common.loading": "Loading",
@@ -103,7 +106,8 @@ vi.mock("react-i18next", async (importOriginal) => {
             "sessionSettings.search.title": "Session Search",
             "sessionSettings.search.description": "Search settings",
             "sessionSettings.search.body.label": "Search message body",
-            "sessionSettings.search.body.description": "Body search description",
+            "sessionSettings.search.body.description":
+              "Body search description",
             "sessionSettings.search.saveFailed": "Save search failed",
             "sessionSettings.exportContent.description": "Export options",
             "sessionSettings.exportContent.promptBeforeExport.label":
@@ -166,11 +170,19 @@ vi.mock("react-i18next", async (importOriginal) => {
 });
 
 vi.mock("@/components/sessions/SessionManagerPage", () => ({
-  SessionManagerPage: ({ minimalMode }: { minimalMode?: boolean }) => (
+  SessionManagerPage: ({
+    filter,
+    expandAll,
+    showInjected,
+  }: {
+    filter?: string;
+    expandAll?: boolean;
+    showInjected?: boolean;
+  }) => (
     <div>
       <span>session-manager</span>
-      <span data-testid="minimal-mode-prop">
-        {String(Boolean(minimalMode))}
+      <span data-testid="view-state">
+        {`${filter}|${String(expandAll)}|${String(showInjected)}`}
       </span>
     </div>
   ),
@@ -262,39 +274,51 @@ describe("Session2mdSettingsPage", () => {
     expect(screen.getByText("session-manager")).toBeInTheDocument();
   });
 
-  it("toggles minimal mode from the header and persists it", async () => {
-    const successToastSpy = vi.spyOn(toast, "success");
-    const infoToastSpy = vi.spyOn(toast, "info");
+  it("keeps the global view controls in the header and persists them", async () => {
     const view = renderWithProviders(<App />);
-    const minimalModeSwitch = screen.getByRole("switch", {
-      name: "Minimal mode",
-    });
+    const chatFilter = screen.getByRole("button", { name: "Chat" });
 
-    expect(minimalModeSwitch).not.toBeChecked();
-    expect(screen.getByTestId("minimal-mode-prop")).toHaveTextContent("false");
+    expect(chatFilter).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByTestId("view-state")).toHaveTextContent(
+      "all|false|false",
+    );
 
-    fireEvent.click(minimalModeSwitch);
+    fireEvent.click(chatFilter);
 
-    expect(minimalModeSwitch).toBeChecked();
-    expect(screen.getByTestId("minimal-mode-prop")).toHaveTextContent("true");
-    expect(window.localStorage.getItem("session2md.minimalMode")).toBe("true");
-    expect(successToastSpy).toHaveBeenCalledWith("Minimal mode enabled", {
-      description: "Show only user and AI text",
-    });
+    expect(chatFilter).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByTestId("view-state")).toHaveTextContent(
+      "conversation|false|false",
+    );
+    expect(window.localStorage.getItem("session2md.readerView.filter")).toBe(
+      "conversation",
+    );
 
-    fireEvent.click(minimalModeSwitch);
+    await userEvent.click(
+      screen.getByRole("button", { name: "Display options" }),
+    );
+    await userEvent.click(
+      await screen.findByRole("menuitemcheckbox", {
+        name: "Show injected context",
+      }),
+    );
 
-    expect(minimalModeSwitch).not.toBeChecked();
-    expect(infoToastSpy).toHaveBeenCalledWith("Minimal mode disabled");
-
-    fireEvent.click(minimalModeSwitch);
+    expect(screen.getByTestId("view-state")).toHaveTextContent(
+      "conversation|false|true",
+    );
+    expect(
+      window.localStorage.getItem("session2md.readerView.showInjected"),
+    ).toBe("1");
 
     view.unmount();
     renderWithProviders(<App />);
 
-    expect(screen.getByRole("switch", { name: "Minimal mode" })).toBeChecked();
-    successToastSpy.mockRestore();
-    infoToastSpy.mockRestore();
+    expect(screen.getByRole("button", { name: "Chat" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(screen.getByTestId("view-state")).toHaveTextContent(
+      "conversation|false|true",
+    );
   });
 
   it("asks for the automatic update preference only when it is unset", async () => {

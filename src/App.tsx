@@ -1,16 +1,25 @@
-import { ArrowLeft, Feather, FileDown, Settings } from "lucide-react";
+import { ArrowLeft, FileDown, Settings, SlidersHorizontal } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { toast } from "sonner";
 import { SessionManagerPage } from "@/components/sessions/SessionManagerPage";
 import { AppUpdateDialog } from "@/components/session-settings/AppUpdateDialog";
 import { AutoUpdatePreferenceDialog } from "@/components/session-settings/AutoUpdatePreferenceDialog";
 import { Session2mdSettingsPage } from "@/components/session-settings/Session2mdSettingsPage";
 import { Button } from "@/components/ui/button";
-import { Switch } from "@/components/ui/switch";
+import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { HoverTip } from "@/components/ui/hover-tip";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import { useAppUpdate } from "@/hooks/useAppUpdate";
-import { useSession2mdSettingsQuery } from "@/lib/query/session2mdSettings";
 import { cn } from "@/lib/utils";
+import { useSession2mdSettingsQuery } from "@/lib/query/session2mdSettings";
+import { sessionMenuItemClass } from "@/components/sessions/SessionItem";
+import { useReaderT } from "@/components/sessions/reader/i18n";
+import type { ReaderFilter } from "@/components/sessions/reader/turns";
 import {
   Tooltip,
   TooltipContent,
@@ -18,17 +27,49 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 
-const MINIMAL_MODE_STORAGE_KEY = "session2md.minimalMode";
+// 阅读页的视图偏好提到了顶栏，属于全局设置，跨会话（也跨重启）沿用
+const VIEW_FILTER_STORAGE_KEY = "session2md.readerView.filter";
+const EXPAND_ALL_STORAGE_KEY = "session2md.readerView.expandAll";
+const SHOW_INJECTED_STORAGE_KEY = "session2md.readerView.showInjected";
 
-const readInitialMinimalMode = () => {
+const readStoredFilter = (): ReaderFilter => {
+  if (typeof window === "undefined") return "all";
+  try {
+    const value = window.localStorage.getItem(VIEW_FILTER_STORAGE_KEY);
+    return value === "conversation" || value === "changes" ? value : "all";
+  } catch {
+    return "all";
+  }
+};
+
+const readStoredFlag = (key: string) => {
   if (typeof window === "undefined") return false;
-  return window.localStorage.getItem(MINIMAL_MODE_STORAGE_KEY) === "true";
+  try {
+    return window.localStorage.getItem(key) === "1";
+  } catch {
+    return false;
+  }
+};
+
+const store = (key: string, value: string) => {
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    // 隐私模式等写不了 localStorage：只在本次生效
+  }
 };
 
 function App() {
   const { t } = useTranslation();
+  const rt = useReaderT();
   const [page, setPage] = useState<"sessions" | "settings">("sessions");
-  const [minimalMode, setMinimalMode] = useState(readInitialMinimalMode);
+  const [filter, setFilter] = useState<ReaderFilter>(readStoredFilter);
+  const [expandAll, setExpandAll] = useState(() =>
+    readStoredFlag(EXPAND_ALL_STORAGE_KEY),
+  );
+  const [showInjected, setShowInjected] = useState(() =>
+    readStoredFlag(SHOW_INJECTED_STORAGE_KEY),
+  );
   const isSettingsPage = page === "settings";
   const { data: settings } = useSession2mdSettingsQuery();
   const appUpdate = useAppUpdate(settings?.autoCheckUpdates);
@@ -36,19 +77,16 @@ function App() {
     settings?.autoCheckUpdates === null ? settings : null;
 
   useEffect(() => {
-    window.localStorage.setItem(MINIMAL_MODE_STORAGE_KEY, String(minimalMode));
-  }, [minimalMode]);
+    store(VIEW_FILTER_STORAGE_KEY, filter);
+  }, [filter]);
 
-  const handleMinimalModeChange = (checked: boolean) => {
-    setMinimalMode(checked);
-    if (checked) {
-      toast.success(t("common.minimalModeEnabled"), {
-        description: t("common.minimalModeDescription"),
-      });
-    } else {
-      toast.info(t("common.minimalModeDisabled"));
-    }
-  };
+  useEffect(() => {
+    store(EXPAND_ALL_STORAGE_KEY, expandAll ? "1" : "0");
+  }, [expandAll]);
+
+  useEffect(() => {
+    store(SHOW_INJECTED_STORAGE_KEY, showInjected ? "1" : "0");
+  }, [showInjected]);
 
   return (
     <div className="flex h-screen min-h-0 flex-col overflow-hidden bg-background text-foreground">
@@ -63,27 +101,58 @@ function App() {
             ? t("sessionSettings.title")
             : t("sessionManager.title")}
         </span>
-        {!isSettingsPage && (
-          <div
-            className="ml-2 flex h-8 shrink-0 items-center gap-1 rounded-lg bg-muted/50 px-1.5 transition-all"
-            title={`${t("common.minimalMode")}\n${t("common.minimalModeDescription")}`}
-          >
-            <Feather
-              className={cn(
-                "h-4 w-4 transition-colors",
-                minimalMode
-                  ? "text-emerald-500 status-heartbeat"
-                  : "text-muted-foreground",
-              )}
-            />
-            <Switch
-              checked={minimalMode}
-              onCheckedChange={handleMinimalModeChange}
-              aria-label={t("common.minimalMode")}
-            />
-          </div>
-        )}
-        <div className="ml-auto">
+        <div className="ml-auto flex items-center gap-1">
+          {!isSettingsPage && (
+            <>
+              <SegmentedControl<ReaderFilter>
+                size="sm"
+                aria-label={rt("filterLabel")}
+                value={filter}
+                onValueChange={setFilter}
+                items={[
+                  { value: "all", label: rt("filterAll") },
+                  { value: "conversation", label: rt("filterChat") },
+                  { value: "changes", label: rt("filterChanges") },
+                ]}
+              />
+              <DropdownMenu>
+                <HoverTip content={rt("viewOptions")}>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      aria-label={rt("viewOptions")}
+                    >
+                      <SlidersHorizontal className="size-4" strokeWidth={1.5} />
+                    </Button>
+                  </DropdownMenuTrigger>
+                </HoverTip>
+                <DropdownMenuContent
+                  align="end"
+                  className="w-[220px] rounded-panel p-1 shadow-v7-md"
+                >
+                  <DropdownMenuCheckboxItem
+                    // 左边留出勾选标记的位置，避免和文字重叠
+                    className={cn(sessionMenuItemClass, "ps-8")}
+                    checked={expandAll}
+                    onCheckedChange={(value) => setExpandAll(value === true)}
+                    onSelect={(event) => event.preventDefault()}
+                  >
+                    {rt("expandAllTimelines")}
+                  </DropdownMenuCheckboxItem>
+                  <DropdownMenuCheckboxItem
+                    className={cn(sessionMenuItemClass, "ps-8")}
+                    checked={showInjected}
+                    onCheckedChange={(value) => setShowInjected(value === true)}
+                    onSelect={(event) => event.preventDefault()}
+                  >
+                    {rt("injectedToggle")}
+                  </DropdownMenuCheckboxItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </>
+          )}
           <TooltipProvider>
             <Tooltip>
               <TooltipTrigger asChild>
@@ -120,7 +189,11 @@ function App() {
         {isSettingsPage ? (
           <Session2mdSettingsPage update={appUpdate} />
         ) : (
-          <SessionManagerPage minimalMode={minimalMode} />
+          <SessionManagerPage
+            filter={filter}
+            expandAll={expandAll}
+            showInjected={showInjected}
+          />
         )}
       </main>
       <AutoUpdatePreferenceDialog settings={pendingAutoUpdatePreference} />

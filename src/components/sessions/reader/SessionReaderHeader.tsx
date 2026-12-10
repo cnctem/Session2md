@@ -12,7 +12,6 @@ import {
   MoreHorizontal,
   Play,
   Search,
-  SlidersHorizontal,
   SquareTerminal,
   X,
   PanelRight,
@@ -31,7 +30,6 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { HoverTip } from "@/components/ui/hover-tip";
-import { SegmentedControl } from "@/components/ui/segmented-control";
 import { fieldClass } from "@/components/ui/input";
 import { DRAG_REGION_ATTR } from "@/lib/platform";
 import { cn } from "@/lib/utils";
@@ -48,12 +46,11 @@ import {
 import { useReaderT } from "./i18n";
 import { PathChip } from "./PathChip";
 import { formatDuration } from "./toolSummary";
-import type { ReaderFilter } from "./turns";
 
 export const readerIconButton =
   "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-control text-fg-2 transition-colors hover:bg-subtle hover:text-fg-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-40";
 
-// ─── 页头：返回、标题、上一个 / 下一个、恢复、⋯ ───────────────────────────
+// ─── 页头：返回、标题、上一个 / 下一个、恢复 ───────────────────────────────
 
 export interface SessionReaderHeaderProps {
   session: SessionMeta;
@@ -62,19 +59,12 @@ export interface SessionReaderHeaderProps {
   launchTerminal: string | null;
   hasPrev: boolean;
   hasNext: boolean;
-  canCopyMarkdown: boolean;
-  includeThinking: boolean;
-  onIncludeThinkingChange: (value: boolean) => void;
   onPrev: () => void;
   onNext: () => void;
   onBack: () => void;
   onLaunch: () => void;
   onCopy: (text: string, message: string) => void;
-  onCopyMarkdown: () => void;
-  onExportMarkdown: () => void;
   onOpenTerminalSettings: () => void;
-  onReload: () => void;
-  onDelete: () => void;
 }
 
 export const SessionReaderHeader = memo(function SessionReaderHeader({
@@ -84,28 +74,17 @@ export const SessionReaderHeader = memo(function SessionReaderHeader({
   launchTerminal,
   hasPrev,
   hasNext,
-  canCopyMarkdown,
-  includeThinking,
-  onIncludeThinkingChange,
   onPrev,
   onNext,
   onBack,
   onLaunch,
   onCopy,
-  onCopyMarkdown,
-  onExportMarkdown,
   onOpenTerminalSettings,
-  onReload,
-  onDelete,
 }: SessionReaderHeaderProps) {
   const { t } = useTranslation();
-  const rt = useReaderT();
   const appId = isSessionAppId(session.providerId) ? session.providerId : null;
   const isCodex = session.providerId === "codex";
   const command = session.resumeCommand;
-  const deletable = canDeleteSession(session);
-  // 只能在原软件里删的会话：说明去哪里删（与列表项的提示同一来源）
-  const deleteHintKey = nativeDeleteHintKey(session);
 
   const launchLabel = launchTerminal
     ? t("sessionManager.resumeIn", {
@@ -254,6 +233,183 @@ export const SessionReaderHeader = memo(function SessionReaderHeader({
     );
   }
 
+  return (
+    <AppPageHeader
+      variant="app"
+      truncateTitle
+      leading={
+        <HoverTip content={t("sessionManager.back", { defaultValue: "返回" })}>
+          <button
+            type="button"
+            id="session-reader-back"
+            aria-label={t("sessionManager.backToList", {
+              defaultValue: "返回会话列表",
+            })}
+            onClick={onBack}
+            className={readerIconButton}
+          >
+            <ArrowLeft className="h-4 w-4" strokeWidth={1.5} />
+          </button>
+        </HoverTip>
+      }
+      icon={
+        appId ? (
+          <AppGlyph app={appId} size={16} badgeClassName="bg-app" />
+        ) : undefined
+      }
+      title={
+        <span {...DRAG_REGION_ATTR} title={title}>
+          {title}
+        </span>
+      }
+      titleExtra={
+        <span className="sr-only">
+          {t("sessionManager.sessionOf", {
+            defaultValue: "{{app}} 的会话",
+            app: appName,
+          })}
+        </span>
+      }
+      actions={
+        <>
+          <div className="flex shrink-0 items-center">
+            <HoverTip
+              content={t("sessionManager.prevShort", {
+                defaultValue: "上一个",
+              })}
+            >
+              <button
+                type="button"
+                aria-label={t("sessionManager.prevSession", {
+                  defaultValue: "上一个会话",
+                })}
+                disabled={!hasPrev}
+                onClick={onPrev}
+                className={cn(readerIconButton, "h-8 w-8")}
+              >
+                <ChevronLeft className="h-4 w-4" strokeWidth={1.5} />
+              </button>
+            </HoverTip>
+            <HoverTip
+              content={t("sessionManager.nextShort", {
+                defaultValue: "下一个",
+              })}
+            >
+              <button
+                type="button"
+                aria-label={t("sessionManager.nextSession", {
+                  defaultValue: "下一个会话",
+                })}
+                disabled={!hasNext}
+                onClick={onNext}
+                className={cn(readerIconButton, "h-8 w-8")}
+              >
+                <ChevronRight className="h-4 w-4" strokeWidth={1.5} />
+              </button>
+            </HoverTip>
+          </div>
+          {resume}
+        </>
+      }
+    />
+  );
+});
+
+// ─── 信息栏 + 阅读工具 ────────────────────────────────────────────────────
+
+/** 「10月2日 15:25 → 17:33」+ 时长 */
+const formatRange = (created?: number, last?: number) => {
+  if (!created && !last) return { range: "", duration: null };
+  if (!created || !last || created === last) {
+    return { range: formatShortDateTime(last ?? created), duration: null };
+  }
+  const sameDay =
+    new Date(created).toDateString() === new Date(last).toDateString();
+  return {
+    range: `${formatShortDateTime(created)} → ${
+      sameDay ? formatClock(last) : formatShortDateTime(last)
+    }`,
+    duration: last > created ? formatDuration(last - created) : null,
+  };
+};
+
+export interface FindState {
+  open: boolean;
+  query: string;
+  current: number;
+  total: number;
+}
+
+export interface SessionReaderToolbarProps {
+  session: SessionMeta;
+  /** 页头标题（更多菜单的无障碍名称用） */
+  title: string;
+  failed: boolean;
+  /** 轮次索引（提问目录、次数统计） */
+  turnIndex: TurnIndex[];
+  messageCount: number;
+  model?: string;
+  progress: { loaded: number; total: number | null } | null;
+  noResumeReason: string | null;
+  outlineOpen: boolean;
+  onToggleOutline: () => void;
+  find: FindState;
+  findInputRef: RefObject<HTMLInputElement>;
+  findButtonRef: RefObject<HTMLButtonElement>;
+  onOpenFind: () => void;
+  onCloseFind: () => void;
+  onFindQueryChange: (query: string) => void;
+  onStepFind: (delta: number) => void;
+  /** 导出为 Markdown 文件（和查找、更多放在同一行） */
+  onExportMarkdown: () => void;
+  /** 更多菜单：复制整段、导出、含思考、复制 ID / 路径、重读、删除 */
+  includeThinking: boolean;
+  onIncludeThinkingChange: (value: boolean) => void;
+  canCopyMarkdown: boolean;
+  onCopy: (text: string, message: string) => void;
+  onCopyMarkdown: () => void;
+  onReload: () => void;
+  onDelete: () => void;
+}
+
+export const SessionReaderToolbar = memo(function SessionReaderToolbar({
+  session,
+  title,
+  failed,
+  turnIndex,
+  messageCount,
+  model,
+  progress,
+  noResumeReason,
+  outlineOpen,
+  onToggleOutline,
+  find,
+  findInputRef,
+  findButtonRef,
+  onOpenFind,
+  onCloseFind,
+  onFindQueryChange,
+  onStepFind,
+  onExportMarkdown,
+  includeThinking,
+  onIncludeThinkingChange,
+  canCopyMarkdown,
+  onCopy,
+  onCopyMarkdown,
+  onReload,
+  onDelete,
+}: SessionReaderToolbarProps) {
+  const { t } = useTranslation();
+  const rt = useReaderT();
+  const { range, duration } = formatRange(
+    session.createdAt,
+    session.lastActiveAt,
+  );
+  const toolCount = turnIndex.reduce((sum, item) => sum + item.stepCount, 0);
+  const deletable = canDeleteSession(session);
+  // 只能在原软件里删的会话：说明去哪里删（与列表项的提示同一来源）
+  const deleteHintKey = nativeDeleteHintKey(session);
+
   const moreMenu = (
     <DropdownMenu>
       <HoverTip content={t("common.more", { defaultValue: "更多" })}>
@@ -354,175 +510,6 @@ export const SessionReaderHeader = memo(function SessionReaderHeader({
   );
 
   return (
-    <AppPageHeader
-      variant="app"
-      truncateTitle
-      leading={
-        <HoverTip content={t("sessionManager.back", { defaultValue: "返回" })}>
-          <button
-            type="button"
-            id="session-reader-back"
-            aria-label={t("sessionManager.backToList", {
-              defaultValue: "返回会话列表",
-            })}
-            onClick={onBack}
-            className={readerIconButton}
-          >
-            <ArrowLeft className="h-4 w-4" strokeWidth={1.5} />
-          </button>
-        </HoverTip>
-      }
-      icon={
-        appId ? (
-          <AppGlyph app={appId} size={16} badgeClassName="bg-app" />
-        ) : undefined
-      }
-      title={
-        <span {...DRAG_REGION_ATTR} title={title}>
-          {title}
-        </span>
-      }
-      titleExtra={
-        <span className="sr-only">
-          {t("sessionManager.sessionOf", {
-            defaultValue: "{{app}} 的会话",
-            app: appName,
-          })}
-        </span>
-      }
-      actions={
-        <>
-          <div className="flex shrink-0 items-center">
-            <HoverTip
-              content={t("sessionManager.prevShort", {
-                defaultValue: "上一个",
-              })}
-            >
-              <button
-                type="button"
-                aria-label={t("sessionManager.prevSession", {
-                  defaultValue: "上一个会话",
-                })}
-                disabled={!hasPrev}
-                onClick={onPrev}
-                className={cn(readerIconButton, "h-8 w-8")}
-              >
-                <ChevronLeft className="h-4 w-4" strokeWidth={1.5} />
-              </button>
-            </HoverTip>
-            <HoverTip
-              content={t("sessionManager.nextShort", {
-                defaultValue: "下一个",
-              })}
-            >
-              <button
-                type="button"
-                aria-label={t("sessionManager.nextSession", {
-                  defaultValue: "下一个会话",
-                })}
-                disabled={!hasNext}
-                onClick={onNext}
-                className={cn(readerIconButton, "h-8 w-8")}
-              >
-                <ChevronRight className="h-4 w-4" strokeWidth={1.5} />
-              </button>
-            </HoverTip>
-          </div>
-          {resume}
-          {moreMenu}
-        </>
-      }
-    />
-  );
-});
-
-// ─── 信息栏 + 阅读工具 ────────────────────────────────────────────────────
-
-/** 「10月2日 15:25 → 17:33」+ 时长 */
-const formatRange = (created?: number, last?: number) => {
-  if (!created && !last) return { range: "", duration: null };
-  if (!created || !last || created === last) {
-    return { range: formatShortDateTime(last ?? created), duration: null };
-  }
-  const sameDay =
-    new Date(created).toDateString() === new Date(last).toDateString();
-  return {
-    range: `${formatShortDateTime(created)} → ${
-      sameDay ? formatClock(last) : formatShortDateTime(last)
-    }`,
-    duration: last > created ? formatDuration(last - created) : null,
-  };
-};
-
-export interface FindState {
-  open: boolean;
-  query: string;
-  current: number;
-  total: number;
-}
-
-export interface SessionReaderToolbarProps {
-  session: SessionMeta;
-  failed: boolean;
-  /** 轮次索引（提问目录、次数统计） */
-  turnIndex: TurnIndex[];
-  messageCount: number;
-  model?: string;
-  progress: { loaded: number; total: number | null } | null;
-  noResumeReason: string | null;
-  filter: ReaderFilter;
-  onFilterChange: (filter: ReaderFilter) => void;
-  expandAll: boolean;
-  onExpandAllChange: (value: boolean) => void;
-  showInjected: boolean;
-  onShowInjectedChange: (value: boolean) => void;
-  outlineOpen: boolean;
-  onToggleOutline: () => void;
-  find: FindState;
-  findInputRef: RefObject<HTMLInputElement>;
-  findButtonRef: RefObject<HTMLButtonElement>;
-  onOpenFind: () => void;
-  onCloseFind: () => void;
-  onFindQueryChange: (query: string) => void;
-  onStepFind: (delta: number) => void;
-  /** 导出为 Markdown 文件（和查找、显示选项放在同一行） */
-  onExportMarkdown: () => void;
-}
-
-export const SessionReaderToolbar = memo(function SessionReaderToolbar({
-  session,
-  failed,
-  turnIndex,
-  messageCount,
-  model,
-  progress,
-  noResumeReason,
-  filter,
-  onFilterChange,
-  expandAll,
-  onExpandAllChange,
-  showInjected,
-  onShowInjectedChange,
-  outlineOpen,
-  onToggleOutline,
-  find,
-  findInputRef,
-  findButtonRef,
-  onOpenFind,
-  onCloseFind,
-  onFindQueryChange,
-  onStepFind,
-  onExportMarkdown,
-}: SessionReaderToolbarProps) {
-  const { t } = useTranslation();
-  const rt = useReaderT();
-  const { range, duration } = formatRange(
-    session.createdAt,
-    session.lastActiveAt,
-  );
-  const toolCount = turnIndex.reduce((sum, item) => sum + item.stepCount, 0);
-
-  return (
     <div className="flex shrink-0 flex-col gap-1.5 border-b border-border py-2 pe-4 ps-6">
       <div className="flex min-h-8 flex-wrap items-center gap-x-4 gap-y-2">
         <div className="min-w-0 flex-1 basis-72">
@@ -537,188 +524,145 @@ export const SessionReaderToolbar = memo(function SessionReaderToolbar({
           )}
         </div>
 
-        {!failed && (
-          <div className="flex shrink-0 items-center gap-0.5">
-            <HoverTip content={rt("outlineToggle")}>
-              <button
-                type="button"
-                aria-label={rt("outlineToggle")}
-                aria-pressed={outlineOpen}
-                onClick={onToggleOutline}
-                className={cn(
-                  readerIconButton,
-                  "h-8 w-8 max-lg:hidden",
-                  outlineOpen && "bg-selected text-fg-1",
-                )}
-              >
-                <PanelRight className="h-4 w-4" strokeWidth={1.5} />
-              </button>
-            </HoverTip>
-            {/* 全部 / 对话 / 改动 三选一（原来两个互斥的开关），省出信息栏的宽度 */}
-            <SegmentedControl<ReaderFilter>
-              size="sm"
-              aria-label={rt("filterLabel")}
-              value={filter}
-              onValueChange={onFilterChange}
-              items={[
-                { value: "all", label: rt("filterAll") },
-                { value: "conversation", label: rt("filterChat") },
-                { value: "changes", label: rt("filterChanges") },
-              ]}
-              className="mx-1"
-            />
-            <DropdownMenu>
-              <HoverTip content={rt("viewOptions")}>
-                <DropdownMenuTrigger asChild>
-                  <button
-                    type="button"
-                    aria-label={rt("viewOptions")}
-                    className={cn(readerIconButton, "h-8 w-8")}
-                  >
-                    <SlidersHorizontal className="h-4 w-4" strokeWidth={1.5} />
-                  </button>
-                </DropdownMenuTrigger>
-              </HoverTip>
-              <DropdownMenuContent
-                align="end"
-                className="w-[220px] rounded-panel p-1 shadow-v7-md"
-              >
-                <DropdownMenuCheckboxItem
-                  // 左边留出勾选标记的位置，避免和文字重叠
-                  className={cn(sessionMenuItemClass, "ps-8")}
-                  checked={expandAll}
-                  onCheckedChange={(value) => onExpandAllChange(value === true)}
-                  onSelect={(event) => event.preventDefault()}
-                >
-                  {rt("expandAllTimelines")}
-                </DropdownMenuCheckboxItem>
-                <DropdownMenuCheckboxItem
-                  // 左边留出勾选标记的位置，避免和文字重叠
-                  className={cn(sessionMenuItemClass, "ps-8")}
-                  checked={showInjected}
-                  onCheckedChange={(value) =>
-                    onShowInjectedChange(value === true)
-                  }
-                  onSelect={(event) => event.preventDefault()}
-                >
-                  {rt("injectedToggle")}
-                </DropdownMenuCheckboxItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-            <HoverTip content={rt("exportMarkdown")}>
-              <button
-                type="button"
-                aria-label={rt("exportMarkdown")}
-                disabled={turnIndex.length === 0}
-                onClick={onExportMarkdown}
-                className={cn(readerIconButton, "h-8 w-8")}
-              >
-                <Download className="h-4 w-4" strokeWidth={1.5} />
-              </button>
-            </HoverTip>
-            {!find.open && (
-              <HoverTip
-                content={t("sessionManager.findShort", {
-                  defaultValue: "查找",
-                })}
-              >
-                <button
-                  ref={findButtonRef}
-                  type="button"
+        {/* 查找放在这一组最左侧：查找栏展开时向左长，右边的图标不动 */}
+        <div className="flex min-w-0 shrink-0 items-center gap-0.5">
+          {!failed && (
+            <>
+              {find.open ? (
+                <div
+                  role="search"
                   aria-label={t("sessionManager.findInSession", {
                     defaultValue: "在会话中查找",
                   })}
-                  aria-expanded={false}
-                  onClick={onOpenFind}
-                  className={cn(readerIconButton, "h-8 w-8")}
+                  className="flex shrink-0 items-center gap-0.5"
+                  onKeyDown={(event) => {
+                    if (event.key === "Escape") {
+                      event.stopPropagation();
+                      onCloseFind();
+                    } else if (event.key === "Enter") {
+                      event.preventDefault();
+                      onStepFind(event.shiftKey ? -1 : 1);
+                    }
+                  }}
                 >
-                  <Search className="h-4 w-4" strokeWidth={1.5} />
+                  <div className="relative w-[148px]">
+                    <Search
+                      aria-hidden="true"
+                      className="pointer-events-none absolute start-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-fg-3"
+                      strokeWidth={1.5}
+                    />
+                    <input
+                      ref={findInputRef}
+                      type="text"
+                      value={find.query}
+                      onChange={(event) =>
+                        onFindQueryChange(event.target.value)
+                      }
+                      aria-label={t("sessionManager.findLabel", {
+                        defaultValue: "查找内容",
+                      })}
+                      placeholder={t("sessionManager.findShort", {
+                        defaultValue: "查找",
+                      })}
+                      autoComplete="off"
+                      spellCheck={false}
+                      autoCorrect="off"
+                      autoCapitalize="off"
+                      className={cn(fieldClass, "h-7 pe-2 ps-7 text-caption")}
+                    />
+                  </div>
+                  <span
+                    role="status"
+                    className="min-w-12 text-center text-caption tabular-nums text-fg-2"
+                  >
+                    {find.query.trim() ? `${find.current} / ${find.total}` : ""}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label={t("sessionManager.findPrev", {
+                      defaultValue: "上一个匹配",
+                    })}
+                    disabled={!find.total}
+                    onClick={() => onStepFind(-1)}
+                    className={readerIconButton}
+                  >
+                    <ArrowUp className="h-[15px] w-[15px]" strokeWidth={1.5} />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={t("sessionManager.findNext", {
+                      defaultValue: "下一个匹配",
+                    })}
+                    disabled={!find.total}
+                    onClick={() => onStepFind(1)}
+                    className={readerIconButton}
+                  >
+                    <ArrowDown
+                      className="h-[15px] w-[15px]"
+                      strokeWidth={1.5}
+                    />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={t("sessionManager.findClose", {
+                      defaultValue: "关闭查找",
+                    })}
+                    onClick={onCloseFind}
+                    className={readerIconButton}
+                  >
+                    <X className="h-3.5 w-3.5" strokeWidth={1.5} />
+                  </button>
+                </div>
+              ) : (
+                <HoverTip
+                  content={t("sessionManager.findShort", {
+                    defaultValue: "查找",
+                  })}
+                >
+                  <button
+                    ref={findButtonRef}
+                    type="button"
+                    aria-label={t("sessionManager.findInSession", {
+                      defaultValue: "在会话中查找",
+                    })}
+                    aria-expanded={false}
+                    onClick={onOpenFind}
+                    className={cn(readerIconButton, "h-8 w-8")}
+                  >
+                    <Search className="h-4 w-4" strokeWidth={1.5} />
+                  </button>
+                </HoverTip>
+              )}
+              <HoverTip content={rt("outlineToggle")}>
+                <button
+                  type="button"
+                  aria-label={rt("outlineToggle")}
+                  aria-pressed={outlineOpen}
+                  onClick={onToggleOutline}
+                  className={cn(
+                    readerIconButton,
+                    "h-8 w-8 max-lg:hidden",
+                    outlineOpen && "bg-selected text-fg-1",
+                  )}
+                >
+                  <PanelRight className="h-4 w-4" strokeWidth={1.5} />
                 </button>
               </HoverTip>
-            )}
-          </div>
-        )}
-        {find.open && !failed && (
-          <div
-            role="search"
-            aria-label={t("sessionManager.findInSession", {
-              defaultValue: "在会话中查找",
-            })}
-            className="flex shrink-0 items-center gap-0.5"
-            onKeyDown={(event) => {
-              if (event.key === "Escape") {
-                event.stopPropagation();
-                onCloseFind();
-              } else if (event.key === "Enter") {
-                event.preventDefault();
-                onStepFind(event.shiftKey ? -1 : 1);
-              }
-            }}
-          >
-            <div className="relative w-[148px]">
-              <Search
-                aria-hidden="true"
-                className="pointer-events-none absolute start-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-fg-3"
-                strokeWidth={1.5}
-              />
-              <input
-                ref={findInputRef}
-                type="text"
-                value={find.query}
-                onChange={(event) => onFindQueryChange(event.target.value)}
-                aria-label={t("sessionManager.findLabel", {
-                  defaultValue: "查找内容",
-                })}
-                placeholder={t("sessionManager.findShort", {
-                  defaultValue: "查找",
-                })}
-                autoComplete="off"
-                spellCheck={false}
-                autoCorrect="off"
-                autoCapitalize="off"
-                className={cn(fieldClass, "h-7 pe-2 ps-7 text-caption")}
-              />
-            </div>
-            <span
-              role="status"
-              className="min-w-12 text-center text-caption tabular-nums text-fg-2"
-            >
-              {find.query.trim() ? `${find.current} / ${find.total}` : ""}
-            </span>
-            <button
-              type="button"
-              aria-label={t("sessionManager.findPrev", {
-                defaultValue: "上一个匹配",
-              })}
-              disabled={!find.total}
-              onClick={() => onStepFind(-1)}
-              className={readerIconButton}
-            >
-              <ArrowUp className="h-[15px] w-[15px]" strokeWidth={1.5} />
-            </button>
-            <button
-              type="button"
-              aria-label={t("sessionManager.findNext", {
-                defaultValue: "下一个匹配",
-              })}
-              disabled={!find.total}
-              onClick={() => onStepFind(1)}
-              className={readerIconButton}
-            >
-              <ArrowDown className="h-[15px] w-[15px]" strokeWidth={1.5} />
-            </button>
-            <button
-              type="button"
-              aria-label={t("sessionManager.findClose", {
-                defaultValue: "关闭查找",
-              })}
-              onClick={onCloseFind}
-              className={readerIconButton}
-            >
-              <X className="h-3.5 w-3.5" strokeWidth={1.5} />
-            </button>
-          </div>
-        )}
+              <HoverTip content={rt("exportMarkdown")}>
+                <button
+                  type="button"
+                  aria-label={rt("exportMarkdown")}
+                  disabled={turnIndex.length === 0}
+                  onClick={onExportMarkdown}
+                  className={cn(readerIconButton, "h-8 w-8")}
+                >
+                  <Download className="h-4 w-4" strokeWidth={1.5} />
+                </button>
+              </HoverTip>
+            </>
+          )}
+          {moreMenu}
+        </div>
       </div>
 
       <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 text-caption tabular-nums text-fg-2">
