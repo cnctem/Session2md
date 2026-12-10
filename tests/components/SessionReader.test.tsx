@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildInputDiff } from "@/components/sessions/reader/SessionDiff";
 import { SessionReader } from "@/components/sessions/reader/SessionReader";
 import type { ReaderFilter } from "@/components/sessions/reader/turns";
+import { localFilesApi } from "@/lib/api/localFiles";
 import { sessionsApi } from "@/lib/api/sessions";
 import {
   clearSessionImageCache,
@@ -770,6 +771,105 @@ describe("SessionReader", () => {
 
     renderReader("codex", fixtures.codex, {}, { showInjected: true });
     expect(screen.getAllByText(/上下文 · /).length).toBeGreaterThan(0);
+  });
+
+  it("本地路径链接按普通链接渲染，点击打开目录/定位文件", async () => {
+    const openPath = vi
+      .spyOn(localFilesApi, "openPath")
+      .mockResolvedValue("/Users/me/docs/notes.md");
+    renderReader("claude", [
+      msg("user", [text("看下这个文件")], { turnId: "t1" }),
+      msg("assistant", [text("参考 [notes.md](/Users/me/docs/notes.md)")], {
+        turnId: "t1",
+      }),
+    ]);
+
+    const link = within(conversation()).getByRole("link", {
+      name: "notes.md",
+    });
+    expect(link).toHaveAttribute("href", "/Users/me/docs/notes.md");
+    expect(link).toHaveAttribute("title", "/Users/me/docs/notes.md");
+    // 普通链接样式：链接色 + 下划线，不是路径胶囊
+    expect(link.className).toContain("text-action-text");
+    expect(link.className).toContain("underline");
+    expect(link).not.toHaveAttribute("data-path-chip");
+
+    fireEvent.click(link);
+    await waitFor(() =>
+      expect(openPath).toHaveBeenCalledWith("/Users/me/docs/notes.md", PROJECT),
+    );
+  });
+
+  it("相对路径链接按会话目录解析", async () => {
+    const openPath = vi
+      .spyOn(localFilesApi, "openPath")
+      .mockResolvedValue(`${PROJECT}/src/main.rs`);
+    renderReader("claude", [
+      msg("user", [text("看下这个文件")], { turnId: "t1" }),
+      msg("assistant", [text("参考 [main.rs](src/main.rs)")], {
+        turnId: "t1",
+      }),
+    ]);
+
+    const link = within(conversation()).getByRole("link", { name: "main.rs" });
+    expect(link).toHaveAttribute("href", "src/main.rs");
+
+    fireEvent.click(link);
+    await waitFor(() =>
+      expect(openPath).toHaveBeenCalledWith("src/main.rs", PROJECT),
+    );
+  });
+
+  it("文件:行号 链接定位到文件本身（编辑器引用）", async () => {
+    const openPath = vi
+      .spyOn(localFilesApi, "openPath")
+      .mockResolvedValue("/Users/me/DoodleLayout.java");
+    renderReader("claude", [
+      msg("user", [text("看下这个方法")], { turnId: "t1" }),
+      msg(
+        "assistant",
+        [
+          text(
+            "见 [`DoodleLayout.handleAction()`](/Users/me/DoodleLayout.java:2338)",
+          ),
+        ],
+        { turnId: "t1" },
+      ),
+    ]);
+
+    const link = within(conversation()).getByRole("link", {
+      name: "DoodleLayout.handleAction()",
+    });
+    expect(link).toHaveAttribute("href", "/Users/me/DoodleLayout.java");
+    expect(link).toHaveAttribute("title", "/Users/me/DoodleLayout.java");
+
+    fireEvent.click(link);
+    await waitFor(() =>
+      expect(openPath).toHaveBeenCalledWith(
+        "/Users/me/DoodleLayout.java",
+        PROJECT,
+      ),
+    );
+  });
+
+  it("相对路径带行列号时也去掉后缀", async () => {
+    const openPath = vi
+      .spyOn(localFilesApi, "openPath")
+      .mockResolvedValue(`${PROJECT}/src/main.rs`);
+    renderReader("claude", [
+      msg("user", [text("看下这个文件")], { turnId: "t1" }),
+      msg("assistant", [text("参考 [main.rs](src/main.rs:12:3)")], {
+        turnId: "t1",
+      }),
+    ]);
+
+    const link = within(conversation()).getByRole("link", { name: "main.rs" });
+    expect(link).toHaveAttribute("href", "src/main.rs");
+
+    fireEvent.click(link);
+    await waitFor(() =>
+      expect(openPath).toHaveBeenCalledWith("src/main.rs", PROJECT),
+    );
   });
 
   it("流式加载中先显示已到的轮次与进度", () => {

@@ -159,52 +159,6 @@ fn image_mime(path: &Path) -> Option<&'static str> {
     })
 }
 
-/// Documents that are safe and useful to hand off to the default application.
-/// Anything else is revealed in the file manager instead of being executed.
-fn opens_in_default_app(path: &Path) -> bool {
-    let Some(extension) = path.extension().and_then(|value| value.to_str()) else {
-        return false;
-    };
-    matches!(
-        extension.to_ascii_lowercase().as_str(),
-        "pdf"
-            | "png"
-            | "jpg"
-            | "jpeg"
-            | "gif"
-            | "webp"
-            | "bmp"
-            | "svg"
-            | "avif"
-            | "ico"
-            | "txt"
-            | "md"
-            | "markdown"
-            | "json"
-            | "csv"
-            | "log"
-            | "yaml"
-            | "yml"
-            | "toml"
-            | "mp4"
-            | "mov"
-            | "webm"
-            | "m4v"
-            | "mp3"
-            | "wav"
-            | "m4a"
-            | "pptx"
-            | "ppt"
-            | "docx"
-            | "doc"
-            | "xlsx"
-            | "xls"
-            | "key"
-            | "pages"
-            | "numbers"
-    )
-}
-
 fn read_local_image_sync(
     path: &str,
     base_dir: Option<&str>,
@@ -258,8 +212,10 @@ pub async fn open_external_url(app: AppHandle, url: String) -> Result<bool, Stri
     Ok(true)
 }
 
-/// Open a local path referenced from a conversation. Relative paths are resolved
-/// against the session working directory.
+/// Open a local path referenced from a conversation. Directories open in the
+/// file manager; files are only revealed at their location instead of being
+/// handed to their default application. Relative paths are resolved against the
+/// session working directory.
 #[tauri::command]
 pub async fn open_local_path(
     app: AppHandle,
@@ -270,7 +226,7 @@ pub async fn open_local_path(
     let metadata = ensure_exists(&resolved)?;
     let display = resolved.to_string_lossy().into_owned();
 
-    if metadata.is_dir() || opens_in_default_app(&resolved) {
+    if metadata.is_dir() {
         app.opener()
             .open_path(display.clone(), None::<String>)
             .map_err(|error| {

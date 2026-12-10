@@ -9,8 +9,9 @@ export interface LocalImagePayload {
 
 export const localFilesApi = {
   /**
-   * Open a local file, directory or image with the operating system.
-   * Relative paths are resolved against `baseDir` (the session cwd).
+   * Open a local path from a conversation. Directories open in the file
+   * manager; files are revealed at their location. Relative paths are resolved
+   * against `baseDir` (the session cwd).
    */
   async openPath(path: string, baseDir?: string | null): Promise<string> {
     return await invoke("open_local_path", {

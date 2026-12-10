@@ -13,6 +13,8 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 
+import { localFilesApi } from "@/lib/api/localFiles";
+import { showLocalFileErrorToast } from "@/lib/markdown/localFileErrors";
 import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 import { highlightText } from "../utils";
@@ -23,8 +25,8 @@ import {
 } from "./SessionCodeBlock";
 
 // 底本：farion1231/cc-switch#6332 的 src/components/sessions/SessionMarkdown.tsx。
-// 迁入阅读页后改为 v7 token、链接走 open_external、本地路径渲染为 PathChip，
-// 并加了超长内容的纯文本退化。
+// 迁入阅读页后改为 v7 token、外链走 open_external、本地路径按普通链接渲染
+// （点击走 open_local_path，相对路径以会话目录为基准），并加了超长内容的纯文本退化。
 
 type MarkdownNode = ReturnType<typeof markdownLanguage.parser.parse>["topNode"];
 
@@ -134,16 +136,39 @@ const safeRemoteImageUrl = (value: string) => {
   }
 };
 
-// 本地路径：`file://` URL，或绝对路径（POSIX、`~/`、Windows 盘符）。
-// 相对路径无法可靠解析，仍按字面输出。
-const localPathTarget = (value: string) => {
+/** Markdown 目标里的路径可能被百分号编码（空格等），送进系统前先还原 */
+const decodePath = (value: string) => {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+};
+
+// AI 常把编辑器里的「文件:行[:列]」引用原样写成链接目标；定位只认文件本身，
+// 先把行号后缀去掉（`C:` 盘符在开头，不受影响）。
+const LINE_SUFFIX = /:\d+(?::\d+)?$/;
+
+const stripLineSuffix = (value: string) => value.replace(LINE_SUFFIX, "");
+
+// 本地路径：`file://` URL、绝对路径（POSIX、`~/`、Windows 盘符），以及（仅链接）
+// 相对路径——后者交给后端按会话目录（baseDir）解析。
+const localPathTarget = (value: string, allowRelative = false) => {
   const target = stripAngleBrackets(value);
   if (/^file:\/\//i.test(target)) {
     const path = fileUrlToPath(target);
-    return path ? path : null;
+    return path ? stripLineSuffix(path) : null;
   }
-  if (/^(\/(?!\/)|~\/|[A-Za-z]:[\\/])/.test(target)) return target;
-  return null;
+  if (/^(\/(?!\/)|~\/|[A-Za-z]:[\\/])/.test(target)) {
+    return stripLineSuffix(decodePath(target));
+  }
+  if (!allowRelative || !target) return null;
+  // 锚点、协议相对地址和带协议的链接（mailto:/tel: 等）都不是本地路径
+  if (target.startsWith("#") || target.startsWith("//")) return null;
+  const path = stripLineSuffix(decodePath(target));
+  // 去掉行号后再判断协议，`Main.java:12` 这类相对引用才不会被当成 scheme
+  if (!path || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(path)) return null;
+  return path;
 };
 
 type LinkTarget =
@@ -153,7 +178,7 @@ type LinkTarget =
 const resolveLinkTargetValue = (value: string): LinkTarget | null => {
   const url = safeExternalUrl(value);
   if (url) return { kind: "external", url };
-  const path = localPathTarget(value);
+  const path = localPathTarget(value, true);
   return path ? { kind: "path", path } : null;
 };
 
@@ -643,6 +668,41 @@ const ExternalLink = ({ url, children }: ExternalLinkProps) => {
   );
 };
 
+interface LocalPathLinkProps {
+  path: string;
+  /** 相对路径的解析基准（会话目录） */
+  baseDir?: string;
+  children: ReactNode;
+}
+
+/**
+ * 本地路径链接：跟正文里的普通链接一样（同字号、链接色、下划线），不再套
+ * 路径胶囊。点击交给 `open_local_path`——目录直接打开、文件在文件管理器里定位，
+ * 相对路径以会话目录（projectDir）为基准解析。
+ */
+const LocalPathLink = ({ path, baseDir, children }: LocalPathLinkProps) => {
+  const { t } = useTranslation();
+
+  const handleClick = (event: MouseEvent<HTMLAnchorElement>) => {
+    event.preventDefault();
+    localFilesApi
+      .openPath(path, baseDir)
+      .catch((error: unknown) => showLocalFileErrorToast(error, t));
+  };
+
+  return (
+    <a
+      href={path}
+      title={path}
+      onClick={handleClick}
+      onAuxClick={(event) => event.preventDefault()}
+      className={cn(LINK_CLASS, "underline")}
+    >
+      {children}
+    </a>
+  );
+};
+
 const MarkdownPathChip = (props: {
   path: string;
   projectDir?: string;
@@ -825,17 +885,14 @@ const renderLink = (node: MarkdownNode, source: string, ctx: RenderContext) => {
   }
 
   if (target.kind === "path") {
+    const label =
+      node.name === "Autolink"
+        ? renderText(shortenPath(target.path, ctx.projectDir), ctx.searchQuery)
+        : renderChildren(node, source, ctx, range);
     return (
-      <MarkdownPathChip
-        path={target.path}
-        projectDir={ctx.projectDir}
-        searchQuery={ctx.searchQuery}
-        label={
-          node.name === "Autolink"
-            ? undefined
-            : renderChildren(node, source, ctx, range)
-        }
-      />
+      <LocalPathLink path={target.path} baseDir={ctx.projectDir}>
+        {label}
+      </LocalPathLink>
     );
   }
 
