@@ -1,26 +1,16 @@
-import { memo, type ReactNode, type RefObject } from "react";
+import { memo, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import {
   ArrowDown,
-  ArrowLeft,
   ArrowUp,
-  ChevronDown,
-  ChevronLeft,
-  ChevronRight,
   Copy,
-  Folder,
-  MoreHorizontal,
-  Play,
-  Search,
-  SquareTerminal,
-  X,
-  PanelRight,
   Download,
+  MoreHorizontal,
+  PanelRight,
+  Search,
+  X,
 } from "lucide-react";
 
-import { AppGlyph } from "@/components/shell/AppGlyph";
-import { AppPageHeader } from "@/components/shell/AppPageHeader";
-import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -31,17 +21,14 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { HoverTip } from "@/components/ui/hover-tip";
 import { fieldClass } from "@/components/ui/input";
-import { DRAG_REGION_ATTR } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 import type { SessionMeta, TurnIndex } from "@/types";
 import { sessionMenuItemClass } from "../SessionItem";
 import {
-  buildCdResumeCommand,
   canDeleteSession,
   nativeDeleteHintKey,
   formatClock,
   formatShortDateTime,
-  isSessionAppId,
 } from "../utils";
 import { useReaderT } from "./i18n";
 import { PathChip } from "./PathChip";
@@ -49,271 +36,6 @@ import { formatDuration } from "./toolSummary";
 
 export const readerIconButton =
   "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-control text-fg-2 transition-colors hover:bg-subtle hover:text-fg-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-40";
-
-// ─── 页头：返回、标题、上一个 / 下一个、恢复 ───────────────────────────────
-
-export interface SessionReaderHeaderProps {
-  session: SessionMeta;
-  title: string;
-  appName: string;
-  launchTerminal: string | null;
-  hasPrev: boolean;
-  hasNext: boolean;
-  onPrev: () => void;
-  onNext: () => void;
-  onBack: () => void;
-  onLaunch: () => void;
-  onCopy: (text: string, message: string) => void;
-  onOpenTerminalSettings: () => void;
-}
-
-export const SessionReaderHeader = memo(function SessionReaderHeader({
-  session,
-  title,
-  appName,
-  launchTerminal,
-  hasPrev,
-  hasNext,
-  onPrev,
-  onNext,
-  onBack,
-  onLaunch,
-  onCopy,
-  onOpenTerminalSettings,
-}: SessionReaderHeaderProps) {
-  const { t } = useTranslation();
-  const appId = isSessionAppId(session.providerId) ? session.providerId : null;
-  const isCodex = session.providerId === "codex";
-  const command = session.resumeCommand;
-
-  const launchLabel = launchTerminal
-    ? t("sessionManager.resumeIn", {
-        defaultValue: "在 {{terminal}} 中恢复",
-        terminal: launchTerminal,
-      })
-    : null;
-
-  const copyResume = () =>
-    command &&
-    onCopy(
-      command,
-      launchTerminal
-        ? t("sessionManager.resumeCommandCopied", {
-            defaultValue: "已复制恢复命令",
-          })
-        : t("sessionManager.resumeCopiedNoLaunch", {
-            defaultValue:
-              "已复制恢复命令。这个平台暂不支持一键恢复，请在项目目录下粘贴到终端运行",
-          }),
-    );
-
-  let resume: ReactNode;
-  if (command && launchLabel) {
-    resume = (
-      <div className="flex shrink-0">
-        <Button
-          variant="solid"
-          size="regular"
-          onClick={onLaunch}
-          className="rounded-e-none pe-3.5 ps-3"
-        >
-          <Play className="h-3.5 w-3.5" strokeWidth={2} />
-          {launchLabel}
-        </Button>
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button
-              variant="solid"
-              size="regular"
-              aria-label={t("sessionManager.moreResumeOptions", {
-                defaultValue: "更多恢复方式",
-              })}
-              className="w-8 rounded-s-none border-s border-s-[color-mix(in_srgb,var(--action-fg)_20%,transparent)] px-0"
-            >
-              <ChevronDown className="h-3.5 w-3.5" strokeWidth={2} />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent
-            align="start"
-            className="w-[300px] max-w-[calc(100vw-32px)] rounded-panel p-1 shadow-v7-md"
-          >
-            <DropdownMenuItem
-              className={sessionMenuItemClass}
-              onSelect={onLaunch}
-            >
-              <Play className="h-3.5 w-3.5 text-fg-2" strokeWidth={1.5} />
-              {launchLabel}
-            </DropdownMenuItem>
-            <DropdownMenuItem
-              className={sessionMenuItemClass}
-              title={command}
-              onSelect={copyResume}
-            >
-              <Copy className="h-3.5 w-3.5 text-fg-2" strokeWidth={1.5} />
-              <span className="shrink-0">
-                {t("sessionManager.copyResumeCommand", {
-                  defaultValue: "复制恢复命令",
-                })}
-              </span>
-              <span
-                aria-hidden="true"
-                className="min-w-0 flex-1 truncate text-right font-mono text-caption text-fg-3"
-              >
-                {command}
-              </span>
-            </DropdownMenuItem>
-            {session.projectDir && (
-              <DropdownMenuItem
-                className={sessionMenuItemClass}
-                onSelect={() =>
-                  onCopy(
-                    buildCdResumeCommand(session.projectDir!, command),
-                    t("sessionManager.cdResumeCopied", {
-                      defaultValue: "已复制「进入目录并恢复」命令",
-                    }),
-                  )
-                }
-              >
-                <Folder className="h-3.5 w-3.5 text-fg-2" strokeWidth={1.5} />
-                {t("sessionManager.copyCdResume", {
-                  defaultValue: "复制「进入目录并恢复」命令",
-                })}
-              </DropdownMenuItem>
-            )}
-            <DropdownMenuSeparator />
-            <DropdownMenuItem
-              className={sessionMenuItemClass}
-              onSelect={onOpenTerminalSettings}
-            >
-              <SquareTerminal
-                className="h-3.5 w-3.5 text-fg-2"
-                strokeWidth={1.5}
-              />
-              {t("sessionManager.changeTerminal", {
-                defaultValue: "更换首选终端…",
-              })}
-            </DropdownMenuItem>
-            {isCodex && (
-              <p className="-mx-1 -mb-1 mt-1 border-t border-border px-3.5 pb-2.5 pt-2 text-caption text-fg-2">
-                {t("sessionManager.codexResumeNote", {
-                  defaultValue:
-                    "切换过供应商后，旧会话可能无法继续：Codex 按供应商分开保存历史。",
-                })}
-              </p>
-            )}
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </div>
-    );
-  } else {
-    // 不能一键恢复：有命令就复制；没有命令按钮禁用，信息栏下面写原因
-    resume = (
-      <Button
-        variant="solid"
-        size="regular"
-        aria-disabled={command ? undefined : true}
-        aria-describedby={command ? undefined : "session-resume-note"}
-        onClick={command ? copyResume : undefined}
-        className={cn(
-          "shrink-0 pe-3.5 ps-3",
-          !command && "cursor-not-allowed opacity-45 hover:bg-action",
-        )}
-      >
-        {command || !launchTerminal ? (
-          <Copy className="h-3.5 w-3.5" strokeWidth={2} />
-        ) : (
-          <Play className="h-3.5 w-3.5" strokeWidth={2} />
-        )}
-        {launchLabel && !command
-          ? launchLabel
-          : t("sessionManager.copyResumeCommand", {
-              defaultValue: "复制恢复命令",
-            })}
-      </Button>
-    );
-  }
-
-  return (
-    <AppPageHeader
-      variant="app"
-      truncateTitle
-      leading={
-        <HoverTip content={t("sessionManager.back", { defaultValue: "返回" })}>
-          <button
-            type="button"
-            id="session-reader-back"
-            aria-label={t("sessionManager.backToList", {
-              defaultValue: "返回会话列表",
-            })}
-            onClick={onBack}
-            className={readerIconButton}
-          >
-            <ArrowLeft className="h-4 w-4" strokeWidth={1.5} />
-          </button>
-        </HoverTip>
-      }
-      icon={
-        appId ? (
-          <AppGlyph app={appId} size={16} badgeClassName="bg-app" />
-        ) : undefined
-      }
-      title={
-        <span {...DRAG_REGION_ATTR} title={title}>
-          {title}
-        </span>
-      }
-      titleExtra={
-        <span className="sr-only">
-          {t("sessionManager.sessionOf", {
-            defaultValue: "{{app}} 的会话",
-            app: appName,
-          })}
-        </span>
-      }
-      actions={
-        <>
-          <div className="flex shrink-0 items-center">
-            <HoverTip
-              content={t("sessionManager.prevShort", {
-                defaultValue: "上一个",
-              })}
-            >
-              <button
-                type="button"
-                aria-label={t("sessionManager.prevSession", {
-                  defaultValue: "上一个会话",
-                })}
-                disabled={!hasPrev}
-                onClick={onPrev}
-                className={cn(readerIconButton, "h-8 w-8")}
-              >
-                <ChevronLeft className="h-4 w-4" strokeWidth={1.5} />
-              </button>
-            </HoverTip>
-            <HoverTip
-              content={t("sessionManager.nextShort", {
-                defaultValue: "下一个",
-              })}
-            >
-              <button
-                type="button"
-                aria-label={t("sessionManager.nextSession", {
-                  defaultValue: "下一个会话",
-                })}
-                disabled={!hasNext}
-                onClick={onNext}
-                className={cn(readerIconButton, "h-8 w-8")}
-              >
-                <ChevronRight className="h-4 w-4" strokeWidth={1.5} />
-              </button>
-            </HoverTip>
-          </div>
-          {resume}
-        </>
-      }
-    />
-  );
-});
 
 // ─── 信息栏 + 阅读工具 ────────────────────────────────────────────────────
 
@@ -342,7 +64,7 @@ export interface FindState {
 
 export interface SessionReaderToolbarProps {
   session: SessionMeta;
-  /** 页头标题（更多菜单的无障碍名称用） */
+  /** 会话标题（更多菜单的无障碍名称用） */
   title: string;
   failed: boolean;
   /** 轮次索引（提问目录、次数统计） */
@@ -350,7 +72,6 @@ export interface SessionReaderToolbarProps {
   messageCount: number;
   model?: string;
   progress: { loaded: number; total: number | null } | null;
-  noResumeReason: string | null;
   outlineOpen: boolean;
   onToggleOutline: () => void;
   find: FindState;
@@ -380,7 +101,6 @@ export const SessionReaderToolbar = memo(function SessionReaderToolbar({
   messageCount,
   model,
   progress,
-  noResumeReason,
   outlineOpen,
   onToggleOutline,
   find,
@@ -406,6 +126,7 @@ export const SessionReaderToolbar = memo(function SessionReaderToolbar({
     session.lastActiveAt,
   );
   const toolCount = turnIndex.reduce((sum, item) => sum + item.stepCount, 0);
+  const command = session.resumeCommand;
   const deletable = canDeleteSession(session);
   // 只能在原软件里删的会话：说明去哪里删（与列表项的提示同一来源）
   const deleteHintKey = nativeDeleteHintKey(session);
@@ -512,14 +233,46 @@ export const SessionReaderToolbar = memo(function SessionReaderToolbar({
   return (
     <div className="flex shrink-0 flex-col gap-1.5 border-b border-border py-2 pe-4 ps-6">
       <div className="flex min-h-8 flex-wrap items-center gap-x-4 gap-y-2">
-        <div className="min-w-0 flex-1 basis-72">
+        <div className="flex min-w-0 flex-1 basis-72 items-center gap-2">
           {session.projectDir ? (
-            <PathChip path={session.projectDir} className="max-w-full" />
+            <PathChip
+              path={session.projectDir}
+              className="min-w-0 max-w-full"
+            />
           ) : (
-            <span className="text-caption text-fg-2">
+            <span className="shrink-0 text-caption text-fg-2">
               {t("sessionManager.unknownDirectory", {
                 defaultValue: "未知目录",
               })}
+            </span>
+          )}
+          {/* 复制恢复命令：紧跟在路径胶囊右边，有命令才显示 */}
+          {command && (
+            <span className="inline-flex max-w-full shrink-0 items-center rounded-control border border-border bg-subtle align-baseline text-caption text-fg-1">
+              <button
+                type="button"
+                title={command}
+                aria-label={t("sessionManager.copyResumeCommand", {
+                  defaultValue: "复制恢复命令",
+                })}
+                onClick={() =>
+                  onCopy(
+                    command,
+                    t("sessionManager.resumeCopiedNoLaunch", {
+                      defaultValue:
+                        "已复制恢复命令。这个平台暂不支持一键恢复，请在项目目录下粘贴到终端运行",
+                    }),
+                  )
+                }
+                className="inline-flex min-w-0 items-center gap-1 rounded-control py-px pe-1.5 ps-1.5 transition-colors hover:bg-selected focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <Copy aria-hidden className="size-3 shrink-0 text-fg-3" />
+                <span className="truncate">
+                  {t("sessionManager.copyResumeCommand", {
+                    defaultValue: "复制恢复命令",
+                  })}
+                </span>
+              </button>
             </span>
           )}
         </div>
@@ -708,12 +461,6 @@ export const SessionReaderToolbar = memo(function SessionReaderToolbar({
           <span className="min-w-0 [overflow-wrap:anywhere]">{model}</span>
         )}
       </div>
-
-      {noResumeReason && (
-        <p id="session-resume-note" className="m-0 mb-1 text-caption text-fg-2">
-          {noResumeReason}
-        </p>
-      )}
     </div>
   );
 });

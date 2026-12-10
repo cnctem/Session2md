@@ -250,7 +250,6 @@ export function SessionManagerPage({
       null,
     [selectedKey, visibleSessions],
   );
-  const selectedIndex = selected ? visibleSessions.indexOf(selected) : -1;
   const transcript = useSessionTranscript(
     selected?.providerId,
     selected?.sourcePath,
@@ -657,28 +656,7 @@ export function SessionManagerPage({
             filter={filter}
             expandAll={expandAll}
             showInjected={showInjected}
-            launchTerminal={null}
-            hasPrev={selectedIndex > 0}
-            hasNext={
-              selectedIndex >= 0 && selectedIndex < visibleSessions.length - 1
-            }
-            onPrev={() => {
-              if (selectedIndex > 0) {
-                setSelectedKey(sessionKey(visibleSessions[selectedIndex - 1]));
-              }
-            }}
-            onNext={() => {
-              if (
-                selectedIndex >= 0 &&
-                selectedIndex < visibleSessions.length - 1
-              ) {
-                setSelectedKey(sessionKey(visibleSessions[selectedIndex + 1]));
-              }
-            }}
-            onBack={() => setSelectedKey(null)}
-            onLaunch={() => undefined}
             onCopy={copy}
-            onOpenTerminalSettings={() => undefined}
             onReload={() => void transcript.refetch()}
             onDelete={() => {
               if (!deletable) return;

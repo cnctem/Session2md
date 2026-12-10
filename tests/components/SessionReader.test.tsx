@@ -82,18 +82,10 @@ const renderReader = (
         appName={providerId === "claude" ? "Claude Code" : providerId}
         transcript={transcriptOf(messages)}
         listQuery=""
-        launchTerminal={null}
         filter={view.filter}
         expandAll={view.expandAll}
         showInjected={view.showInjected}
-        hasPrev={false}
-        hasNext={false}
-        onPrev={vi.fn()}
-        onNext={vi.fn()}
-        onBack={vi.fn()}
-        onLaunch={vi.fn()}
         onCopy={onCopy}
-        onOpenTerminalSettings={vi.fn()}
         onReload={vi.fn()}
         onDelete={vi.fn()}
       />
@@ -130,10 +122,6 @@ describe("SessionReader", () => {
       expect(
         container.querySelector('[data-reader-style="claude"]'),
       ).toHaveStyle({ "--reader-accent": "var(--agent-claude)" });
-      // 标题用会话标题，不是路径
-      expect(
-        screen.getByRole("heading", { level: 1, name: "claude 会话" }),
-      ).toBeInTheDocument();
       expect(
         within(conversation()).getByText(
           /cargo build 一直报 tokio_util 找不到/,
@@ -798,15 +786,7 @@ describe("SessionReader", () => {
             progress: { loaded: 4, total: fixtures.claude.length },
           }}
           listQuery=""
-          launchTerminal={null}
-          hasPrev={false}
-          hasNext={false}
-          onPrev={vi.fn()}
-          onNext={vi.fn()}
-          onBack={vi.fn()}
-          onLaunch={vi.fn()}
           onCopy={onCopy}
-          onOpenTerminalSettings={vi.fn()}
           onReload={vi.fn()}
           onDelete={vi.fn()}
         />
@@ -999,20 +979,35 @@ describe("SessionReader", () => {
     ).toBeInTheDocument();
   });
 
-  it("Antigravity 桌面版会话禁用终端恢复并在更多菜单显示原生删除提示", async () => {
+  it("复制恢复命令：有命令时显示，按用户目录那一排的胶囊样式", () => {
+    renderReader("claude", fixtures.claude);
+    const chip = screen.getByRole("button", { name: "复制恢复命令" });
+    expect(chip).toHaveAttribute("title", "claude resume");
+    fireEvent.click(chip);
+    expect(onCopy).toHaveBeenCalledWith(
+      "claude resume",
+      "已复制恢复命令。这个平台暂不支持一键恢复，请在项目目录下粘贴到终端运行",
+    );
+  });
+
+  it("没有恢复命令时不显示复制入口", () => {
+    renderReader("agy", [msg("user", [text("桌面版测试")], { turnId: "t1" })], {
+      sourcePath:
+        "/Users/me/.gemini/antigravity/brain/desktop-1/.system_generated/logs/transcript_full.jsonl",
+      resumeCommand: undefined,
+    });
+    expect(
+      screen.queryByRole("button", { name: "复制恢复命令" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("Antigravity 桌面版会话在更多菜单显示原生删除提示", async () => {
     const user = userEvent.setup();
     renderReader("agy", [msg("user", [text("桌面版测试")], { turnId: "t1" })], {
       sourcePath:
         "/Users/me/.gemini/antigravity/brain/desktop-1/.system_generated/logs/transcript_full.jsonl",
       resumeCommand: undefined,
     });
-
-    // 桌面版会话不提供有效的终端恢复命令，按钮标为不可用并挂载桌面继续提示
-    const resumeBtn = screen.getByRole("button", { name: /无法恢复|恢复/ });
-    expect(resumeBtn).toHaveAttribute("aria-disabled", "true");
-    expect(document.getElementById("session-resume-note")).toHaveTextContent(
-      "请在 Antigravity 桌面应用中继续此会话",
-    );
 
     // 更多菜单里「删除…」禁用并展示 Antigravity 原生删除提示
     await user.click(screen.getByRole("button", { name: /更多操作/ }));

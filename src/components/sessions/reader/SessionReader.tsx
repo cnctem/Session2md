@@ -39,10 +39,7 @@ import { SessionFinalReply } from "./SessionFinalReply";
 import { SessionChapterRow } from "./SessionChapterRow";
 import { SessionOutline } from "./SessionOutline";
 import { SessionQuestion } from "./SessionQuestion";
-import {
-  SessionReaderHeader,
-  SessionReaderToolbar,
-} from "./SessionReaderHeader";
+import { SessionReaderToolbar } from "./SessionReaderToolbar";
 import { SessionStep } from "./SessionStep";
 import { SessionTimeline } from "./SessionTimeline";
 import { isFailureStep } from "./toolSummary";
@@ -141,16 +138,7 @@ export interface SessionReaderProps {
    * `messageIndex` 那条消息上的命中（列表摘录所在处），而不是第一个匹配
    */
   initialFind?: { query: string; messageIndex?: number };
-  /** 一键恢复用的终端名；不是 macOS 时为 null（只能复制命令） */
-  launchTerminal: string | null;
-  hasPrev: boolean;
-  hasNext: boolean;
-  onPrev: () => void;
-  onNext: () => void;
-  onBack: () => void;
-  onLaunch: () => void;
   onCopy: (text: string, message: string) => void;
-  onOpenTerminalSettings: () => void;
   onReload: () => void;
   onDelete: () => void;
   /** 覆盖内置的「导出 Markdown」行为（语言外壳用它打开格式选择对话框） */
@@ -158,8 +146,8 @@ export interface SessionReaderProps {
 }
 
 /**
- * 会话阅读页：只做编排——页头、信息栏、阅读工具、
- * 流式加载状态、虚拟列表、查找与跳转。turn 结构与折叠规则在 turns.ts，各行由独立组件渲染。
+ * 会话阅读页：只做编排——信息栏、阅读工具、流式加载状态、虚拟列表、
+ * 查找与跳转。turn 结构与折叠规则在 turns.ts，各行由独立组件渲染。
  */
 export function SessionReader({
   session,
@@ -170,15 +158,7 @@ export function SessionReader({
   transcript,
   listQuery,
   initialFind,
-  launchTerminal,
-  hasPrev,
-  hasNext,
-  onPrev,
-  onNext,
-  onBack,
-  onLaunch,
   onCopy,
-  onOpenTerminalSettings,
   onReload,
   onDelete,
   onExportMarkdown,
@@ -517,24 +497,6 @@ export function SessionReader({
     ],
   );
 
-  const noResumeReason = !session.resumeCommand
-    ? session.providerId === "openclaw"
-      ? t("sessionManager.noResumeOpenclaw", {
-          defaultValue: "OpenClaw 会话由网关管理，不能在终端恢复",
-        })
-      : session.providerId === "hermes"
-        ? t("sessionManager.noResumeHermes", {
-            defaultValue: "暂不支持从命令行恢复 Hermes 会话",
-          })
-        : session.providerId === "agy"
-          ? t("sessionManager.noResumeAgyDesktop", {
-              defaultValue: "请在 Antigravity 桌面应用中继续此会话",
-            })
-          : t("sessionManager.noResumeCommand", {
-              defaultValue: "此会话无法恢复",
-            })
-    : null;
-
   const loadingFirst =
     !failed &&
     messages.length === 0 &&
@@ -776,20 +738,6 @@ export function SessionReader({
           { "--reader-accent": `var(${style.accentVar})` } as CSSProperties
         }
       >
-        <SessionReaderHeader
-          session={session}
-          title={title}
-          appName={appName}
-          launchTerminal={launchTerminal}
-          hasPrev={hasPrev}
-          hasNext={hasNext}
-          onPrev={onPrev}
-          onNext={onNext}
-          onBack={onBack}
-          onLaunch={onLaunch}
-          onCopy={onCopy}
-          onOpenTerminalSettings={onOpenTerminalSettings}
-        />
         <SessionReaderToolbar
           session={session}
           title={title}
@@ -798,7 +746,6 @@ export function SessionReader({
           messageCount={messages.length}
           model={model}
           progress={progress}
-          noResumeReason={noResumeReason}
           outlineOpen={outlineOpen}
           onToggleOutline={toggleOutline}
           find={{
