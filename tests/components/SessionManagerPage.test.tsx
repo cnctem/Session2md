@@ -8,6 +8,12 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import zh from "@/i18n/locales/zh.json";
 import { SessionManagerPage } from "@/components/sessions/SessionManagerPage";
 import { sessionsApi } from "@/lib/api";
+import { session2mdSettingsApi } from "@/lib/api/session2mdSettings";
+import {
+  SESSION_DIRECTORY_IDS,
+  type SessionProviderId,
+} from "@/lib/sessionProviders";
+import { SESSION_APP_IDS } from "@/components/sessions/utils";
 import type { SessionMessage, SessionMeta } from "@/types";
 
 // jsdom has no layout; render every virtual row.
@@ -35,6 +41,31 @@ const SESSION: SessionMeta = {
   sourcePath: "/tmp/project/session-1.jsonl",
   canDelete: true,
 };
+
+const CODEX_SESSION: SessionMeta = {
+  ...SESSION,
+  providerId: "codex",
+  sessionId: "session-2",
+  title: "Codex contract",
+  sourcePath: "/tmp/project/session-2.jsonl",
+};
+
+const settingsSnapshot = (hiddenProviders: SessionProviderId[]) => ({
+  directoryOverrides: {},
+  hiddenProviders,
+  autoCheckUpdates: null,
+  promptBeforeExport: true,
+  exportThinking: false,
+  exportToolInputs: false,
+  exportToolOutputs: false,
+  exportSystem: false,
+  exportModel: false,
+  sessionContentSearchEnabled: false,
+  exportFormat: "session2md" as const,
+  resolvedDirectories: Object.fromEntries(
+    SESSION_DIRECTORY_IDS.map((id) => [id, `/home/mock/${id}`]),
+  ) as Record<(typeof SESSION_DIRECTORY_IDS)[number], string>,
+});
 
 const MESSAGES: SessionMessage[] = [
   {
@@ -81,6 +112,9 @@ describe("SessionManagerPage", () => {
 
   beforeEach(() => {
     vi.spyOn(sessionsApi, "list").mockResolvedValue([SESSION]);
+    vi.spyOn(session2mdSettingsApi, "get").mockResolvedValue(
+      settingsSnapshot([]),
+    );
     vi.spyOn(sessionsApi, "syncContentIndex").mockResolvedValue({
       running: false,
       processed: 1,
@@ -121,7 +155,8 @@ describe("SessionManagerPage", () => {
     await user.click(screen.getByRole("button", { name: "导出" }));
 
     await waitFor(() => expect(sessionsApi.exportMarkdown).toHaveBeenCalled());
-    const [name, markdown] = vi.mocked(sessionsApi.exportMarkdown).mock.calls[0];
+    const [name, markdown] = vi.mocked(sessionsApi.exportMarkdown).mock
+      .calls[0];
     expect(name).toBe("Runtime contract.md");
     expect(markdown).toContain("## User");
     expect(markdown).toContain("hello from the session");
@@ -137,5 +172,43 @@ describe("SessionManagerPage", () => {
     await waitFor(() =>
       expect(screen.queryByText("Runtime contract")).not.toBeInTheDocument(),
     );
+  });
+
+  it("lists every visible agent with its icon in the source filter", async () => {
+    const user = userEvent.setup();
+    renderPage();
+
+    await screen.findByText("Runtime contract");
+    await user.click(screen.getByRole("combobox", { name: "供应商筛选" }));
+
+    const options = await screen.findAllByRole("option");
+    expect(options).toHaveLength(SESSION_APP_IDS.length + 1);
+    for (const option of options) {
+      expect(
+        option.querySelector("svg, img"),
+        option.textContent ?? "",
+      ).not.toBeNull();
+    }
+    expect(screen.getByRole("option", { name: "Claude" })).toBeInTheDocument();
+  });
+
+  it("honours the agent display setting for the filter and the list", async () => {
+    vi.mocked(session2mdSettingsApi.get).mockResolvedValue(
+      settingsSnapshot(["claude"]),
+    );
+    vi.spyOn(sessionsApi, "list").mockResolvedValue([SESSION, CODEX_SESSION]);
+    const user = userEvent.setup();
+    renderPage();
+
+    await screen.findByText("Codex contract");
+    expect(screen.queryByText("Runtime contract")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("combobox", { name: "供应商筛选" }));
+    const options = await screen.findAllByRole("option");
+    expect(options).toHaveLength(SESSION_APP_IDS.length);
+    expect(screen.getByRole("option", { name: "Codex" })).toBeInTheDocument();
+    expect(
+      screen.queryByRole("option", { name: "Claude" }),
+    ).not.toBeInTheDocument();
   });
 });

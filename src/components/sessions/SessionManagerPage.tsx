@@ -51,6 +51,7 @@ import { cn } from "@/lib/utils";
 import type { SessionContentHit, SessionMessage, SessionMeta } from "@/types";
 
 import { SessionItem } from "./SessionItem";
+import { SessionProviderIcon } from "./SessionProviderIcon";
 import { SessionReader } from "./reader/SessionReader";
 import {
   buildTurns,
@@ -228,9 +229,26 @@ export function SessionManagerPage({
     };
   }, [deferredQuery, providerFilter, searchMode, t]);
 
+  // 设置里的「Agent 显示」：隐藏的 Agent 既不列在来源筛选里，也不显示其会话。
+  const hiddenProviderIds = useMemo(
+    () => new Set<string>(settings?.hiddenProviders ?? []),
+    [settings?.hiddenProviders],
+  );
+  const shownProviderIds = useMemo(
+    () => SESSION_APP_IDS.filter((id) => !hiddenProviderIds.has(id)),
+    [hiddenProviderIds],
+  );
+
+  useEffect(() => {
+    if (providerFilter !== "all" && hiddenProviderIds.has(providerFilter)) {
+      setProviderFilter("all");
+    }
+  }, [hiddenProviderIds, providerFilter]);
+
   const visibleSessions = useMemo(() => {
     const filtered = sessions.filter(
       (session) =>
+        !hiddenProviderIds.has(session.providerId) &&
         (providerFilter === "all" || session.providerId === providerFilter) &&
         (searchMode === "metadata"
           ? matchesQuery(session, deferredQuery)
@@ -242,7 +260,14 @@ export function SessionManagerPage({
         (b.lastActiveAt ?? b.createdAt ?? 0) -
         (a.lastActiveAt ?? a.createdAt ?? 0),
     );
-  }, [contentHits, deferredQuery, providerFilter, searchMode, sessions]);
+  }, [
+    contentHits,
+    deferredQuery,
+    hiddenProviderIds,
+    providerFilter,
+    searchMode,
+    sessions,
+  ]);
 
   const selected = useMemo(
     () =>
@@ -257,14 +282,14 @@ export function SessionManagerPage({
 
   const providerOptions = useMemo(
     () =>
-      ["all", ...SESSION_APP_IDS].map((id) => ({
+      ["all", ...shownProviderIds].map((id) => ({
         id,
         label:
           id === "all"
             ? t("sessionManager.allProviders", { defaultValue: "全部来源" })
             : getProviderLabel(id, t),
       })),
-    [t],
+    [shownProviderIds, t],
   );
 
   const groups = useMemo(() => {
@@ -473,7 +498,15 @@ export function SessionManagerPage({
               <SelectContent>
                 {providerOptions.map((option) => (
                   <SelectItem key={option.id} value={option.id}>
-                    {option.label}
+                    <span className="flex items-center gap-2">
+                      <span
+                        aria-hidden="true"
+                        className="flex shrink-0 items-center"
+                      >
+                        <SessionProviderIcon providerId={option.id} size={14} />
+                      </span>
+                      <span className="truncate">{option.label}</span>
+                    </span>
                   </SelectItem>
                 ))}
               </SelectContent>
