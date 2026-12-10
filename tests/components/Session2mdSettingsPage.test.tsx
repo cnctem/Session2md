@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import App from "@/App";
 import { Session2mdSettingsPage } from "@/components/session-settings/Session2mdSettingsPage";
 import { ThemeProvider } from "@/components/theme-provider";
+import { sessionsApi } from "@/lib/api/sessions";
 import {
   SESSION_DIRECTORY_IDS,
   SESSION_PROVIDER_IDS,
@@ -68,72 +69,13 @@ vi.mock("react-i18next", async (importOriginal) => {
               "Choose visible agents",
             "sessionSettings.providerVisibility.selectAll": "Select all",
             "sessionSettings.providerVisibility.clearAll": "Clear all",
-            "sessionSettings.defaultExpansion.title": "Default Expansion",
-            "sessionSettings.defaultExpansion.description":
-              "Default expansion options",
-            "sessionSettings.defaultExpansion.saveFailed":
-              "Save expansion failed",
-            "sessionSettings.defaultExpansion.expandThinking.label":
-              "Expand thinking by default",
-            "sessionSettings.defaultExpansion.expandThinking.description":
-              "Expand thinking description",
-            "sessionSettings.defaultExpansion.expandTools.label":
-              "Expand tools by default",
-            "sessionSettings.defaultExpansion.expandTools.description":
-              "Expand tools description",
-            "sessionSettings.defaultExpansion.expandSystem.label":
-              "Expand system by default",
-            "sessionSettings.defaultExpansion.expandSystem.description":
-              "Expand system description",
-            "sessionSettings.messagePreview.title": "Message Preview",
-            "sessionSettings.messagePreview.description":
-              "Message preview options",
-            "sessionSettings.messagePreview.saveFailed":
-              "Save message preview failed",
-            "sessionSettings.messagePreview.renderMarkdown.label":
-              "Render Markdown",
-            "sessionSettings.messagePreview.renderMarkdown.description":
-              "Render markdown description",
-            "sessionSettings.messagePreview.showMessageModel.label":
-              "Show model on replies",
-            "sessionSettings.messagePreview.showMessageModel.description":
-              "Show model description",
-            "sessionSettings.exportContent.title": "Markdown Export Content",
-            "sessionSettings.exportContent.format.label": "Export format",
-            "sessionSettings.exportContent.format.description":
-              "Choose the export format",
-            "sessionSettings.exportContent.format.reader": "Reader",
             "sessionSettings.search.title": "Session Search",
             "sessionSettings.search.description": "Search settings",
             "sessionSettings.search.body.label": "Search message body",
             "sessionSettings.search.body.description":
               "Body search description",
             "sessionSettings.search.saveFailed": "Save search failed",
-            "sessionSettings.exportContent.description": "Export options",
-            "sessionSettings.exportContent.promptBeforeExport.label":
-              "Ask before every export",
-            "sessionSettings.exportContent.promptBeforeExport.description":
-              "Ask before export description",
-            "sessionSettings.exportContent.includeSystem.label":
-              "Include system messages",
-            "sessionSettings.exportContent.includeSystem.description":
-              "Include system messages description",
-            "sessionSettings.exportContent.includeThinking.label":
-              "Include thinking",
-            "sessionSettings.exportContent.includeThinking.description":
-              "Include thinking description",
-            "sessionSettings.exportContent.includeToolInputs.label":
-              "Include tool arguments",
-            "sessionSettings.exportContent.includeToolInputs.description":
-              "Include arguments description",
-            "sessionSettings.exportContent.includeToolOutputs.label":
-              "Include tool output",
-            "sessionSettings.exportContent.includeToolOutputs.description":
-              "Include output description",
-            "sessionSettings.exportContent.includeModel.label":
-              "Include model IDs",
-            "sessionSettings.exportContent.includeModel.description":
-              "Include model description",
+            "sessionSettings.search.clearFailed": "Failed to delete the search index",
             "sessionSettings.about.title": "About Session2md",
             "sessionSettings.about.description": "App information",
             "sessionSettings.about.appDescription": "Session2md summary",
@@ -215,13 +157,7 @@ const snapshot = {
   directoryOverrides: {},
   hiddenProviders: [],
   autoCheckUpdates: true,
-  promptBeforeExport: true,
-  exportThinking: false,
-  exportToolInputs: false,
-  exportToolOutputs: false,
-  exportSystem: false,
   sessionContentSearchEnabled: true,
-  exportFormat: "session2md",
   resolvedDirectories: Object.fromEntries(
     SESSION_DIRECTORY_IDS.map((id) => [id, `/home/mock/${id}`]),
   ) as Record<(typeof SESSION_DIRECTORY_IDS)[number], string>,
@@ -247,13 +183,7 @@ describe("Session2mdSettingsPage", () => {
       directoryOverrides: next.directoryOverrides,
       hiddenProviders: next.hiddenProviders,
       autoCheckUpdates: next.autoCheckUpdates,
-      promptBeforeExport: next.promptBeforeExport,
-      exportThinking: next.exportThinking,
-      exportToolInputs: next.exportToolInputs,
-      exportToolOutputs: next.exportToolOutputs,
-      exportSystem: next.exportSystem,
       sessionContentSearchEnabled: next.sessionContentSearchEnabled,
-      exportFormat: next.exportFormat,
     }));
   });
 
@@ -343,13 +273,7 @@ describe("Session2mdSettingsPage", () => {
         directoryOverrides: {},
         hiddenProviders: [],
         autoCheckUpdates: true,
-        promptBeforeExport: true,
-        exportThinking: false,
-        exportToolInputs: false,
-        exportToolOutputs: false,
-        exportSystem: false,
         sessionContentSearchEnabled: true,
-        exportFormat: "session2md",
       }),
     );
     await waitFor(() =>
@@ -425,13 +349,7 @@ describe("Session2mdSettingsPage", () => {
         directoryOverrides: { codex: "/Volumes/work/codex" },
         hiddenProviders: [],
         autoCheckUpdates: true,
-        promptBeforeExport: true,
-        exportThinking: false,
-        exportToolInputs: false,
-        exportToolOutputs: false,
-        exportSystem: false,
         sessionContentSearchEnabled: true,
-        exportFormat: "session2md",
       }),
     );
   });
@@ -454,13 +372,7 @@ describe("Session2mdSettingsPage", () => {
         directoryOverrides: { codex: "/Volumes/work/codex" },
         hiddenProviders: ["codex"],
         autoCheckUpdates: true,
-        promptBeforeExport: true,
-        exportThinking: false,
-        exportToolInputs: false,
-        exportToolOutputs: false,
-        exportSystem: false,
         sessionContentSearchEnabled: true,
-        exportFormat: "session2md",
       }),
     );
   });
@@ -474,13 +386,7 @@ describe("Session2mdSettingsPage", () => {
         directoryOverrides: {},
         hiddenProviders: [...SESSION_PROVIDER_IDS],
         autoCheckUpdates: true,
-        promptBeforeExport: true,
-        exportThinking: false,
-        exportToolInputs: false,
-        exportToolOutputs: false,
-        exportSystem: false,
         sessionContentSearchEnabled: true,
-        exportFormat: "session2md",
       }),
     );
 
@@ -490,79 +396,30 @@ describe("Session2mdSettingsPage", () => {
         directoryOverrides: {},
         hiddenProviders: [],
         autoCheckUpdates: true,
-        promptBeforeExport: true,
-        exportThinking: false,
-        exportToolInputs: false,
-        exportToolOutputs: false,
-        exportSystem: false,
         sessionContentSearchEnabled: true,
-        exportFormat: "session2md",
       }),
     );
   });
 
-  it("saves export content options independently", async () => {
+  it("clears the body-search index when the setting is turned off", async () => {
+    const clearIndex = vi
+      .spyOn(sessionsApi, "clearContentIndex")
+      .mockResolvedValue(true);
     renderWithProviders(<Session2mdSettingsPage />);
 
     fireEvent.click(
-      await screen.findByRole("switch", { name: /Include thinking/ }),
+      await screen.findByRole("switch", { name: "Search message body" }),
     );
+
     await waitFor(() =>
       expect(settingsApiMock.save).toHaveBeenLastCalledWith({
         directoryOverrides: {},
         hiddenProviders: [],
         autoCheckUpdates: true,
-        promptBeforeExport: true,
-        exportThinking: true,
-        exportToolInputs: false,
-        exportToolOutputs: false,
-        exportSystem: false,
-        sessionContentSearchEnabled: true,
-        exportFormat: "session2md",
+        sessionContentSearchEnabled: false,
       }),
     );
-  });
-
-  it("defaults system export off and saves it independently", async () => {
-    renderWithProviders(<Session2mdSettingsPage />);
-
-    const includeSystem = await screen.findByRole("switch", {
-      name: "Include system messages",
-    });
-    expect(includeSystem).not.toBeChecked();
-
-    fireEvent.click(includeSystem);
-
-    await waitFor(() =>
-      expect(settingsApiMock.save).toHaveBeenLastCalledWith(
-        expect.objectContaining({ exportSystem: true }),
-      ),
-    );
-  });
-
-  it("defaults prompt before export on and saves it independently", async () => {
-    renderWithProviders(<Session2mdSettingsPage />);
-
-    const promptBeforeExport = await screen.findByRole("switch", {
-      name: "Ask before every export",
-    });
-    expect(promptBeforeExport).toBeChecked();
-
-    fireEvent.click(promptBeforeExport);
-    await waitFor(() =>
-      expect(settingsApiMock.save).toHaveBeenLastCalledWith({
-        directoryOverrides: {},
-        hiddenProviders: [],
-        autoCheckUpdates: true,
-        promptBeforeExport: false,
-        exportThinking: false,
-        exportToolInputs: false,
-        exportToolOutputs: false,
-        exportSystem: false,
-        sessionContentSearchEnabled: true,
-        exportFormat: "session2md",
-      }),
-    );
+    await waitFor(() => expect(clearIndex).toHaveBeenCalledTimes(1));
   });
 
   it("exposes the DeepSeek Harness source directory", async () => {

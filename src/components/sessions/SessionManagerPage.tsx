@@ -879,12 +879,6 @@ export function SessionManagerPage({
         onOpenChange={setExportOpen}
         session={selected}
         building={false}
-        includeThinkingDefault={settings?.exportThinking ?? false}
-        includeToolInputsDefault={settings?.exportToolInputs ?? false}
-        includeToolOutputsDefault={settings?.exportToolOutputs ?? false}
-        includeSystemDefault={settings?.exportSystem ?? false}
-        includeModelDefault={settings?.exportModel ?? false}
-        preferredFormat={settings?.exportFormat ?? "session2md"}
         onExport={async (format, options) => {
           if (!selected) return;
           const markdown = await buildExport(format, options);

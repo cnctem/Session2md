@@ -1381,70 +1381,6 @@
       "clearAll": "Clear all",
       "saveFailed": "Failed to save agent visibility settings: {{error}}"
     },
-    "defaultExpansion": {
-      "title": "Default Expansion",
-      "description": "Choose which sections open automatically when viewing a session. Disabled sections start collapsed.",
-      "saveFailed": "Failed to save default expansion settings: {{error}}",
-      "expandThinking": {
-        "label": "Expand thinking by default",
-        "description": "Automatically open AI thinking content when viewing a session."
-      },
-      "expandTools": {
-        "label": "Expand tools by default",
-        "description": "Automatically open tool arguments and output when viewing a session."
-      },
-      "expandSystem": {
-        "label": "Expand system by default",
-        "description": "Automatically open system messages when viewing a session."
-      }
-    },
-    "messagePreview": {
-      "title": "Message Preview",
-      "description": "Control message rendering, default expansion, and model display. This does not change the exported Markdown.",
-      "saveFailed": "Failed to save message preview settings: {{error}}",
-      "renderMarkdown": {
-        "label": "Render Markdown",
-        "description": "Render headings, lists, quotes, tables, links, and code. Turn this off to show the original Markdown."
-      },
-      "showMessageModel": {
-        "label": "Show model on replies",
-        "description": "Show the model ID on assistant replies and model-initiated tool calls."
-      }
-    },
-    "exportContent": {
-      "title": "Markdown Export Content",
-      "description": "By default only user messages and assistant text are exported. Additional execution details can be included.",
-      "saveFailed": "Failed to save export settings: {{error}}",
-      "promptBeforeExport": {
-        "label": "Ask before every export",
-        "description": "Choose what to include each time you export. Initial selections use the settings below."
-      },
-      "includeSystem": {
-        "label": "Include system messages",
-        "description": "Export system messages as separate System sections."
-      },
-      "includeThinking": {
-        "label": "Include thinking",
-        "description": "Keep thinking content inside assistant messages."
-      },
-      "includeToolInputs": {
-        "label": "Include tool arguments",
-        "description": "Export tool names, original commands, and call arguments."
-      },
-      "includeToolOutputs": {
-        "label": "Include tool output",
-        "description": "Export tool execution results."
-      },
-      "includeModel": {
-        "label": "Include model IDs",
-        "description": "Append model IDs to assistant and tool headings. Other model metadata is never exported."
-      },
-      "format": {
-        "label": "Export format",
-        "description": "Session2md uses a flat conversation format; the reader format is organized by turns and steps.",
-        "reader": "Reader"
-      }
-    },
     "directories": {
       "claude": "Claude configuration directory",
       "codex": "Codex configuration directory",
@@ -1530,7 +1466,8 @@
         "label": "Search message bodies",
         "description": "Build a SQLite FTS5 index so sessions can be searched by message text; turning it off deletes the index."
       },
-      "saveFailed": "Failed to save the search setting"
+      "saveFailed": "Failed to save the search setting",
+      "clearFailed": "Failed to delete the body-search index: {{error}}"
     }
   },
   "console": {

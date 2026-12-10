@@ -49,25 +49,10 @@ pub struct Session2mdSettings {
     pub hidden_providers: BTreeSet<String>,
     #[serde(default)]
     pub auto_check_updates: Option<bool>,
-    #[serde(default = "default_prompt_before_export")]
-    pub prompt_before_export: bool,
-    #[serde(default)]
-    pub export_thinking: bool,
-    #[serde(default)]
-    pub export_tool_inputs: bool,
-    #[serde(default)]
-    pub export_tool_outputs: bool,
-    #[serde(default)]
-    pub export_system: bool,
-    #[serde(default)]
-    pub export_model: bool,
     /// Index message bodies with SQLite FTS5 so content search works across
     /// sessions. Stored under the Session2md config directory.
     #[serde(default = "default_true")]
     pub session_content_search_enabled: bool,
-    /// `session2md`（扁平 `## User` 分节）或 `reader`（按轮次/步骤）。
-    #[serde(default = "default_export_format")]
-    pub export_format: String,
 }
 
 impl Default for Session2mdSettings {
@@ -76,28 +61,9 @@ impl Default for Session2mdSettings {
             directory_overrides: BTreeMap::new(),
             hidden_providers: BTreeSet::new(),
             auto_check_updates: None,
-            prompt_before_export: true,
-            export_thinking: false,
-            export_tool_inputs: false,
-            export_tool_outputs: false,
-            export_system: false,
-            export_model: false,
             session_content_search_enabled: true,
-            export_format: default_export_format(),
         }
     }
-}
-
-fn default_prompt_before_export() -> bool {
-    true
-}
-
-fn default_render_markdown() -> bool {
-    true
-}
-
-fn default_export_format() -> String {
-    "session2md".to_string()
 }
 
 fn default_true() -> bool {
@@ -110,14 +76,7 @@ pub struct Session2mdSettingsSnapshot {
     pub directory_overrides: BTreeMap<String, String>,
     pub hidden_providers: BTreeSet<String>,
     pub auto_check_updates: Option<bool>,
-    pub prompt_before_export: bool,
-    pub export_thinking: bool,
-    pub export_tool_inputs: bool,
-    pub export_tool_outputs: bool,
-    pub export_system: bool,
-    pub export_model: bool,
     pub session_content_search_enabled: bool,
-    pub export_format: String,
     pub resolved_directories: BTreeMap<String, String>,
 }
 
@@ -202,14 +161,7 @@ fn snapshot_from(settings: Session2mdSettings) -> Session2mdSettingsSnapshot {
         directory_overrides: settings.directory_overrides,
         hidden_providers: settings.hidden_providers,
         auto_check_updates: settings.auto_check_updates,
-        prompt_before_export: settings.prompt_before_export,
-        export_thinking: settings.export_thinking,
-        export_tool_inputs: settings.export_tool_inputs,
-        export_tool_outputs: settings.export_tool_outputs,
-        export_system: settings.export_system,
-        export_model: settings.export_model,
         session_content_search_enabled: settings.session_content_search_enabled,
-        export_format: settings.export_format,
         resolved_directories: crate::session_manager::paths::resolved_directories(),
     }
 }
@@ -314,41 +266,25 @@ mod tests {
 
         assert!(settings.hidden_providers.is_empty());
         assert_eq!(settings.auto_check_updates, None);
-        assert!(settings.prompt_before_export);
-        assert!(!settings.export_thinking);
-        assert!(!settings.export_tool_inputs);
-        assert!(!settings.export_tool_outputs);
-        assert!(!settings.export_system);
-        assert!(!settings.export_model);
         assert!(settings.session_content_search_enabled);
-        assert_eq!(settings.export_format, "session2md");
     }
 
     #[test]
-    fn explicit_search_and_export_format_settings_are_preserved() {
+    fn explicit_search_setting_is_preserved() {
+        let settings: Session2mdSettings =
+            serde_json::from_str(r#"{"sessionContentSearchEnabled":false}"#).expect("settings");
+
+        assert!(!settings.session_content_search_enabled);
+    }
+
+    #[test]
+    fn legacy_export_settings_are_ignored() {
         let settings: Session2mdSettings = serde_json::from_str(
-            r#"{"sessionContentSearchEnabled":false,"exportFormat":"reader"}"#,
+            r#"{"promptBeforeExport":false,"exportFormat":"reader","exportThinking":true}"#,
         )
         .expect("settings");
 
-        assert!(!settings.session_content_search_enabled);
-        assert_eq!(settings.export_format, "reader");
-    }
-
-    #[test]
-    fn explicit_prompt_before_export_setting_is_preserved() {
-        let settings: Session2mdSettings =
-            serde_json::from_str(r#"{"promptBeforeExport":false}"#).expect("settings");
-
-        assert!(!settings.prompt_before_export);
-    }
-
-    #[test]
-    fn explicit_system_export_setting_is_preserved() {
-        let settings: Session2mdSettings =
-            serde_json::from_str(r#"{"exportSystem":true}"#).expect("settings");
-
-        assert!(settings.export_system);
+        assert!(settings.session_content_search_enabled);
     }
 
     #[test]

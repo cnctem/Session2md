@@ -1381,70 +1381,6 @@
       "clearAll": "すべて解除",
       "saveFailed": "Agent の表示設定を保存できませんでした: {{error}}"
     },
-    "defaultExpansion": {
-      "title": "デフォルトで展開",
-      "description": "セッションを開いたときに自動展開する内容を設定します。無効なブロックは折りたたまれます。",
-      "saveFailed": "デフォルト展開設定を保存できませんでした: {{error}}",
-      "expandThinking": {
-        "label": "思考をデフォルトで展開",
-        "description": "セッションを開いたときに AI の思考内容を自動展開します。"
-      },
-      "expandTools": {
-        "label": "ツールをデフォルトで展開",
-        "description": "セッションを開いたときにツール引数と出力を自動展開します。"
-      },
-      "expandSystem": {
-        "label": "システムをデフォルトで展開",
-        "description": "セッションを開いたときにシステムメッセージを自動展開します。"
-      }
-    },
-    "messagePreview": {
-      "title": "メッセージプレビュー",
-      "description": "メッセージのレンダリング、デフォルト展開、モデル表示を設定します。Markdown エクスポートには影響しません。",
-      "saveFailed": "メッセージプレビュー設定を保存できませんでした: {{error}}",
-      "renderMarkdown": {
-        "label": "Markdown をレンダリング",
-        "description": "見出し、リスト、引用、表、リンク、コードを整形して表示します。オフにすると元の Markdown を表示します。"
-      },
-      "showMessageModel": {
-        "label": "返信にモデルを表示",
-        "description": "AI の返信とモデルが実行したツール呼び出しにモデル ID を表示します。"
-      }
-    },
-    "exportContent": {
-      "title": "Markdown エクスポート内容",
-      "description": "既定ではユーザーメッセージと AI の本文だけを出力します。必要に応じて実行記録を追加できます。",
-      "saveFailed": "エクスポート設定を保存できませんでした: {{error}}",
-      "promptBeforeExport": {
-        "label": "毎回エクスポート前に確認",
-        "description": "エクスポート時に含める内容を毎回選択します。初期値は以下の設定を使用します。"
-      },
-      "includeSystem": {
-        "label": "システムメッセージを含める",
-        "description": "システムメッセージを独立した System セクションとして出力します。"
-      },
-      "includeThinking": {
-        "label": "思考を含める",
-        "description": "AI メッセージ内の思考内容を保持します。"
-      },
-      "includeToolInputs": {
-        "label": "ツール引数を含める",
-        "description": "ツール名、元のコマンド、呼び出し引数を出力します。"
-      },
-      "includeToolOutputs": {
-        "label": "ツール出力を含める",
-        "description": "ツールの実行結果を出力します。"
-      },
-      "includeModel": {
-        "label": "モデル ID を含める",
-        "description": "AI とツールの見出しにモデル ID を追加します。その他のモデルメタデータは出力しません。"
-      },
-      "format": {
-        "label": "エクスポート形式",
-        "description": "Session2md はフラットな会話形式、リーダー形式はターンとステップ単位で構成します。",
-        "reader": "リーダー"
-      }
-    },
     "directories": {
       "claude": "Claude 設定ディレクトリ",
       "codex": "Codex 設定ディレクトリ",
@@ -1530,7 +1466,8 @@
         "label": "メッセージ本文を検索",
         "description": "SQLite FTS5 インデックスを作成し、本文キーワードで全セッションを検索できます。オフにするとインデックスを削除します。"
       },
-      "saveFailed": "検索設定の保存に失敗しました"
+      "saveFailed": "検索設定の保存に失敗しました",
+      "clearFailed": "本文検索インデックスの削除に失敗しました：{{error}}"
     }
   },
   "console": {

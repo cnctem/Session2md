@@ -31,17 +31,58 @@ export interface SessionExportOptions {
   includeModel: boolean;
 }
 
+interface StoredExportOptions extends SessionExportOptions {
+  format: SessionExportFormat;
+}
+
+const EXPORT_OPTIONS_STORAGE_KEY = "session2md.export.options";
+
+const DEFAULT_EXPORT_OPTIONS: StoredExportOptions = {
+  format: "session2md",
+  includeThinking: false,
+  includeToolInputs: false,
+  includeToolOutputs: false,
+  includeSystem: false,
+  includeModel: false,
+};
+
+/** 导出选项没有设置页，随对话框记住上次选择，跨重启生效。 */
+const readStoredExportOptions = (): StoredExportOptions => {
+  if (typeof window === "undefined") return DEFAULT_EXPORT_OPTIONS;
+  try {
+    const raw = window.localStorage.getItem(EXPORT_OPTIONS_STORAGE_KEY);
+    if (!raw) return DEFAULT_EXPORT_OPTIONS;
+    const parsed = JSON.parse(raw) as Partial<StoredExportOptions>;
+    return {
+      format: parsed.format === "reader" ? "reader" : "session2md",
+      includeThinking: parsed.includeThinking === true,
+      includeToolInputs: parsed.includeToolInputs === true,
+      includeToolOutputs: parsed.includeToolOutputs === true,
+      includeSystem: parsed.includeSystem === true,
+      includeModel: parsed.includeModel === true,
+    };
+  } catch {
+    return DEFAULT_EXPORT_OPTIONS;
+  }
+};
+
+const storeExportOptions = (options: StoredExportOptions) => {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(
+      EXPORT_OPTIONS_STORAGE_KEY,
+      JSON.stringify(options),
+    );
+  } catch {
+    // 隐私模式等写不了 localStorage：本次选择只在本次生效
+  }
+};
+
 interface SessionExportDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   session: SessionMeta | null;
   building: boolean;
-  preferredFormat: SessionExportFormat;
-  includeThinkingDefault: boolean;
-  includeToolInputsDefault: boolean;
-  includeToolOutputsDefault: boolean;
-  includeSystemDefault: boolean;
-  includeModelDefault: boolean;
   onExport: (
     format: SessionExportFormat,
     options: SessionExportOptions,
@@ -53,56 +94,36 @@ export function SessionExportDialog({
   onOpenChange,
   session,
   building,
-  preferredFormat,
-  includeThinkingDefault,
-  includeToolInputsDefault,
-  includeToolOutputsDefault,
-  includeSystemDefault,
-  includeModelDefault,
   onExport,
 }: SessionExportDialogProps) {
   const { t } = useTranslation();
-  const [format, setFormat] = useState<SessionExportFormat>(preferredFormat);
-  const [includeThinking, setIncludeThinking] = useState(
-    includeThinkingDefault,
+  const [options, setOptions] = useState<StoredExportOptions>(
+    readStoredExportOptions,
   );
-  const [includeToolInputs, setIncludeToolInputs] = useState(
-    includeToolInputsDefault,
-  );
-  const [includeToolOutputs, setIncludeToolOutputs] = useState(
-    includeToolOutputsDefault,
-  );
-  const [includeSystem, setIncludeSystem] = useState(includeSystemDefault);
-  const [includeModel, setIncludeModel] = useState(includeModelDefault);
   const [exporting, setExporting] = useState(false);
 
   useEffect(() => {
     if (!open) return;
-    setFormat(preferredFormat);
-    setIncludeThinking(includeThinkingDefault);
-    setIncludeToolInputs(includeToolInputsDefault);
-    setIncludeToolOutputs(includeToolOutputsDefault);
-    setIncludeSystem(includeSystemDefault);
-    setIncludeModel(includeModelDefault);
-  }, [
-    includeModelDefault,
-    includeSystemDefault,
-    includeThinkingDefault,
-    includeToolInputsDefault,
-    includeToolOutputsDefault,
-    open,
-    preferredFormat,
-  ]);
+    setOptions(readStoredExportOptions());
+  }, [open]);
+
+  const updateOption = <K extends keyof StoredExportOptions>(
+    key: K,
+    value: StoredExportOptions[K],
+  ) => {
+    setOptions((current) => ({ ...current, [key]: value }));
+  };
 
   const runExport = async () => {
+    storeExportOptions(options);
     setExporting(true);
     try {
-      await onExport(format, {
-        includeThinking,
-        includeToolInputs,
-        includeToolOutputs,
-        includeSystem,
-        includeModel,
+      await onExport(options.format, {
+        includeThinking: options.includeThinking,
+        includeToolInputs: options.includeToolInputs,
+        includeToolOutputs: options.includeToolOutputs,
+        includeSystem: options.includeSystem,
+        includeModel: options.includeModel,
       });
       onOpenChange(false);
     } finally {
@@ -128,8 +149,10 @@ export function SessionExportDialog({
               {t("sessionManager.exportFormat", { defaultValue: "导出格式" })}
             </Label>
             <Select
-              value={format}
-              onValueChange={(value) => setFormat(value as SessionExportFormat)}
+              value={options.format}
+              onValueChange={(value) =>
+                updateOption("format", value as SessionExportFormat)
+              }
             >
               <SelectTrigger id="session-export-format">
                 <SelectValue />
@@ -154,38 +177,48 @@ export function SessionExportDialog({
               label={t("sessionManager.exportThinking", {
                 defaultValue: "包含思考内容",
               })}
-              checked={includeThinking}
-              onCheckedChange={setIncludeThinking}
+              checked={options.includeThinking}
+              onCheckedChange={(checked) =>
+                updateOption("includeThinking", checked)
+              }
             />
-            {format === "session2md" && (
+            {options.format === "session2md" && (
               <>
                 <Option
                   label={t("sessionManager.exportToolInputs", {
                     defaultValue: "包含工具参数",
                   })}
-                  checked={includeToolInputs}
-                  onCheckedChange={setIncludeToolInputs}
+                  checked={options.includeToolInputs}
+                  onCheckedChange={(checked) =>
+                    updateOption("includeToolInputs", checked)
+                  }
                 />
                 <Option
                   label={t("sessionManager.exportToolOutputs", {
                     defaultValue: "包含工具输出",
                   })}
-                  checked={includeToolOutputs}
-                  onCheckedChange={setIncludeToolOutputs}
+                  checked={options.includeToolOutputs}
+                  onCheckedChange={(checked) =>
+                    updateOption("includeToolOutputs", checked)
+                  }
                 />
                 <Option
                   label={t("sessionManager.exportSystem", {
                     defaultValue: "包含系统消息",
                   })}
-                  checked={includeSystem}
-                  onCheckedChange={setIncludeSystem}
+                  checked={options.includeSystem}
+                  onCheckedChange={(checked) =>
+                    updateOption("includeSystem", checked)
+                  }
                 />
                 <Option
                   label={t("sessionManager.exportModel", {
                     defaultValue: "包含模型标签",
                   })}
-                  checked={includeModel}
-                  onCheckedChange={setIncludeModel}
+                  checked={options.includeModel}
+                  onCheckedChange={(checked) =>
+                    updateOption("includeModel", checked)
+                  }
                 />
               </>
             )}

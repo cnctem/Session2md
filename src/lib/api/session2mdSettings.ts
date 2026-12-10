@@ -12,14 +12,7 @@ export interface Session2mdSettings {
   directoryOverrides: Partial<Record<SessionDirectoryId, string>>;
   hiddenProviders: SessionProviderId[];
   autoCheckUpdates: boolean | null;
-  promptBeforeExport: boolean;
-  exportThinking: boolean;
-  exportToolInputs: boolean;
-  exportToolOutputs: boolean;
-  exportSystem: boolean;
-  exportModel: boolean;
   sessionContentSearchEnabled: boolean;
-  exportFormat: "session2md" | "reader";
 }
 
 export interface Session2mdSettingsSnapshot extends Session2mdSettings {

@@ -22,14 +22,7 @@ const createDefaultSettings = (): Session2mdSettings => ({
   directoryOverrides: {},
   hiddenProviders: [],
   autoCheckUpdates: null,
-  promptBeforeExport: true,
-  exportThinking: false,
-  exportToolInputs: false,
-  exportToolOutputs: false,
-  exportSystem: false,
-  exportModel: false,
   sessionContentSearchEnabled: true,
-  exportFormat: "session2md",
 });
 
 let sessionsState: SessionMeta[] = [];
@@ -171,27 +164,6 @@ export const setHiddenSessionProviders = (providerIds: SessionProviderId[]) => {
   session2mdSettingsState = {
     ...session2mdSettingsState,
     hiddenProviders: [...providerIds],
-  };
-};
-
-export const setSession2mdPromptBeforeExport = (
-  promptBeforeExport: boolean,
-) => {
-  session2mdSettingsState = {
-    ...session2mdSettingsState,
-    promptBeforeExport,
-  };
-};
-
-export const setSession2mdExportOptions = (options: {
-  exportThinking?: boolean;
-  exportToolInputs?: boolean;
-  exportToolOutputs?: boolean;
-  exportSystem?: boolean;
-}) => {
-  session2mdSettingsState = {
-    ...session2mdSettingsState,
-    ...options,
   };
 };
 

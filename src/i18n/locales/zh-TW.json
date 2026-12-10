@@ -1382,70 +1382,6 @@
       "clearAll": "全部取消",
       "saveFailed": "儲存 Agent 顯示設定失敗：{{error}}"
     },
-    "defaultExpansion": {
-      "title": "預設展開",
-      "description": "設定進入工作階段時預設展開的內容，關閉後對應區塊會保持收合。",
-      "saveFailed": "儲存預設展開設定失敗：{{error}}",
-      "expandThinking": {
-        "label": "預設展開思考",
-        "description": "進入工作階段時自動展開 AI 的思考內容。"
-      },
-      "expandTools": {
-        "label": "預設展開工具",
-        "description": "進入工作階段時自動展開工具呼叫參數與輸出。"
-      },
-      "expandSystem": {
-        "label": "預設展開系統",
-        "description": "進入工作階段時自動展開系統訊息。"
-      }
-    },
-    "messagePreview": {
-      "title": "訊息預覽",
-      "description": "控制訊息渲染、預設展開與模型顯示；不會改變匯出的 Markdown。",
-      "saveFailed": "儲存訊息預覽設定失敗：{{error}}",
-      "renderMarkdown": {
-        "label": "渲染 Markdown",
-        "description": "渲染標題、清單、引用、表格、連結與程式碼；關閉後顯示原始 Markdown。"
-      },
-      "showMessageModel": {
-        "label": "在回覆中顯示模型",
-        "description": "在 AI 回覆和由模型發起的工具呼叫上顯示模型 ID。"
-      }
-    },
-    "exportContent": {
-      "title": "Markdown 匯出內容",
-      "description": "預設只匯出使用者訊息與 AI 正文，可依需求附加更多執行紀錄。",
-      "saveFailed": "儲存匯出設定失敗：{{error}}",
-      "promptBeforeExport": {
-        "label": "每次匯出前詢問",
-        "description": "點擊匯出時先選擇本次要包含的內容，選項預設使用下方設定。"
-      },
-      "includeSystem": {
-        "label": "匯出含系統",
-        "description": "將系統訊息作為獨立的 System 章節寫入 Markdown。"
-      },
-      "includeThinking": {
-        "label": "匯出含思考",
-        "description": "在 AI 氣泡中保留 Thinking 內容。"
-      },
-      "includeToolInputs": {
-        "label": "匯出含工具參數",
-        "description": "匯出工具名稱、原始命令或呼叫參數。"
-      },
-      "includeToolOutputs": {
-        "label": "匯出含工具輸出",
-        "description": "匯出工具執行結果。"
-      },
-      "includeModel": {
-        "label": "匯出含模型 ID",
-        "description": "在 AI 與工具章節標題附加模型 ID；其他模型中介資料永不匯出。"
-      },
-      "format": {
-        "label": "匯出格式",
-        "description": "Session2md 使用扁平對話格式；閱讀器格式按輪次與步驟組織。",
-        "reader": "閱讀器"
-      }
-    },
     "directories": {
       "claude": "Claude 設定目錄",
       "codex": "Codex 設定目錄",
@@ -1531,7 +1467,8 @@
         "label": "搜尋訊息內文",
         "description": "建立 SQLite FTS5 索引，可依內文關鍵字搜尋所有會話；關閉後刪除索引。"
       },
-      "saveFailed": "儲存搜尋設定失敗"
+      "saveFailed": "儲存搜尋設定失敗",
+      "clearFailed": "刪除內文搜尋索引失敗：{{error}}"
     }
   },
   "console": {

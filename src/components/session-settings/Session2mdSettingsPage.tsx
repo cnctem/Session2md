@@ -1,18 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import {
-  Brain,
-  Cpu,
-  FileQuestion,
-  FileText,
-  FolderSearch,
-  Search,
-  Loader2,
-  MessageSquareText,
-  TerminalSquare,
-  Undo2,
-} from "lucide-react";
+import { FolderSearch, Loader2, Search, Undo2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { LanguageSettings } from "@/components/settings/LanguageSettings";
@@ -25,19 +14,13 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ToggleRow } from "@/components/ui/toggle-row";
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import {
   Tooltip,
   TooltipContent,
   TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { Button } from "@/components/ui/button";
+import { sessionsApi } from "@/lib/api/sessions";
 import {
   session2mdSettingsApi,
   type Session2mdSettings,
@@ -75,14 +58,7 @@ const buildSettingsPayload = (
   directoryOverrides: settings.directoryOverrides,
   hiddenProviders: settings.hiddenProviders,
   autoCheckUpdates: settings.autoCheckUpdates,
-  promptBeforeExport: settings.promptBeforeExport,
-  exportThinking: settings.exportThinking,
-  exportToolInputs: settings.exportToolInputs,
-  exportToolOutputs: settings.exportToolOutputs,
-  exportSystem: settings.exportSystem,
-  exportModel: settings.exportModel,
   sessionContentSearchEnabled: settings.sessionContentSearchEnabled,
-  exportFormat: settings.exportFormat,
   ...overrides,
 });
 
@@ -233,34 +209,6 @@ export function Session2mdSettingsPage({
     await saveProviderVisibility(nextHiddenProviders);
   };
 
-  const saveExportOption = async (
-    key:
-      | "promptBeforeExport"
-      | "exportThinking"
-      | "exportToolInputs"
-      | "exportToolOutputs"
-      | "exportSystem"
-      | "exportModel",
-    value: boolean,
-  ) => {
-    if (!settings) return;
-
-    const previousSettings = settings;
-    const nextSettings = { ...settings, [key]: value };
-    queryClient.setQueryData(session2mdSettingsKey, nextSettings);
-
-    try {
-      await saveMutation.mutateAsync(buildSettingsPayload(nextSettings));
-    } catch (error) {
-      queryClient.setQueryData(session2mdSettingsKey, previousSettings);
-      toast.error(
-        t("sessionSettings.exportContent.saveFailed", {
-          error: String(error),
-        }),
-      );
-    }
-  };
-
   const saveContentSearchEnabled = async (value: boolean) => {
     if (!settings) return;
     const previousSettings = settings;
@@ -276,22 +224,16 @@ export function Session2mdSettingsPage({
       toast.error(
         t("sessionSettings.search.saveFailed", { error: String(error) }),
       );
+      return;
     }
-  };
 
-  const saveExportFormat = async (value: "session2md" | "reader") => {
-    if (!settings) return;
-    const previousSettings = settings;
-    const nextSettings = { ...settings, exportFormat: value };
-    queryClient.setQueryData(session2mdSettingsKey, nextSettings);
+    if (value) return;
+    // 设置保存成功后再删索引：删除失败不回滚开关，但要让用户知道索引还在。
     try {
-      await saveMutation.mutateAsync(buildSettingsPayload(nextSettings));
+      await sessionsApi.clearContentIndex();
     } catch (error) {
-      queryClient.setQueryData(session2mdSettingsKey, previousSettings);
       toast.error(
-        t("sessionSettings.exportContent.saveFailed", {
-          error: String(error),
-        }),
+        t("sessionSettings.search.clearFailed", { error: String(error) }),
       );
     }
   };
@@ -392,140 +334,6 @@ export function Session2mdSettingsPage({
                   }
                   disabled={saveMutation.isPending}
                 />
-              </section>
-
-              <section className="space-y-5">
-                <header className="space-y-1">
-                  <h2 className="text-base font-semibold">
-                    {t("sessionSettings.exportContent.title")}
-                  </h2>
-                  <p className="text-sm text-muted-foreground">
-                    {t("sessionSettings.exportContent.description")}
-                  </p>
-                </header>
-
-                <div className="flex items-center justify-between gap-4">
-                  <div className="space-y-0.5">
-                    <div className="text-sm font-medium">
-                      {t("sessionSettings.exportContent.format.label", {
-                        defaultValue: "导出格式",
-                      })}
-                    </div>
-                    <p className="text-xs text-muted-foreground">
-                      {t("sessionSettings.exportContent.format.description", {
-                        defaultValue:
-                          "Session2md 使用扁平对话格式；阅读器格式按轮次和步骤组织。",
-                      })}
-                    </p>
-                  </div>
-                  <Select
-                    value={settings.exportFormat}
-                    onValueChange={(value) =>
-                      void saveExportFormat(value as "session2md" | "reader")
-                    }
-                  >
-                    <SelectTrigger className="w-[190px]">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="session2md">Session2md</SelectItem>
-                      <SelectItem value="reader">
-                        {t("sessionSettings.exportContent.format.reader", {
-                          defaultValue: "阅读器",
-                        })}
-                      </SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-
-                <div className="space-y-3">
-                  <ToggleRow
-                    icon={<FileQuestion className="size-4 text-amber-500" />}
-                    title={t(
-                      "sessionSettings.exportContent.promptBeforeExport.label",
-                    )}
-                    description={t(
-                      "sessionSettings.exportContent.promptBeforeExport.description",
-                    )}
-                    checked={settings.promptBeforeExport}
-                    onCheckedChange={(value) =>
-                      void saveExportOption("promptBeforeExport", value)
-                    }
-                    disabled={saveMutation.isPending}
-                  />
-                  <ToggleRow
-                    icon={<Brain className="size-4 text-blue-500" />}
-                    title={t(
-                      "sessionSettings.exportContent.includeThinking.label",
-                    )}
-                    description={t(
-                      "sessionSettings.exportContent.includeThinking.description",
-                    )}
-                    checked={settings.exportThinking}
-                    onCheckedChange={(value) =>
-                      void saveExportOption("exportThinking", value)
-                    }
-                    disabled={saveMutation.isPending}
-                  />
-                  <ToggleRow
-                    icon={<TerminalSquare className="size-4 text-green-500" />}
-                    title={t(
-                      "sessionSettings.exportContent.includeToolInputs.label",
-                    )}
-                    description={t(
-                      "sessionSettings.exportContent.includeToolInputs.description",
-                    )}
-                    checked={settings.exportToolInputs}
-                    onCheckedChange={(value) =>
-                      void saveExportOption("exportToolInputs", value)
-                    }
-                    disabled={saveMutation.isPending}
-                  />
-                  <ToggleRow
-                    icon={<FileText className="size-4 text-cyan-500" />}
-                    title={t(
-                      "sessionSettings.exportContent.includeToolOutputs.label",
-                    )}
-                    description={t(
-                      "sessionSettings.exportContent.includeToolOutputs.description",
-                    )}
-                    checked={settings.exportToolOutputs}
-                    onCheckedChange={(value) =>
-                      void saveExportOption("exportToolOutputs", value)
-                    }
-                    disabled={saveMutation.isPending}
-                  />
-                  <ToggleRow
-                    icon={
-                      <MessageSquareText className="size-4 text-amber-500" />
-                    }
-                    title={t(
-                      "sessionSettings.exportContent.includeSystem.label",
-                    )}
-                    description={t(
-                      "sessionSettings.exportContent.includeSystem.description",
-                    )}
-                    checked={settings.exportSystem}
-                    onCheckedChange={(value) =>
-                      void saveExportOption("exportSystem", value)
-                    }
-                    disabled={saveMutation.isPending}
-                  />
-                  <ToggleRow
-                    icon={<Cpu className="size-4 text-blue-500" />}
-                    title={t(
-                      "sessionSettings.exportContent.includeModel.label",
-                    )}
-                    description={t(
-                      "sessionSettings.exportContent.includeModel.description",
-                    )}
-                    checked={settings.exportModel}
-                    onCheckedChange={(value) =>
-                      void saveExportOption("exportModel", value)
-                    }
-                    disabled={saveMutation.isPending}
-                  />
-                </div>
               </section>
 
               <section className="space-y-5">
