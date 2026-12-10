@@ -1327,7 +1327,7 @@
     "sessionDeletedNamed": "セッション「{{title}}」を削除しました",
     "remoteImage": "リモート画像",
     "copilotDeleteHint": "セッションストアの整合性を保つため、このセッションは GitHub Copilot CLI で削除してください",
-    "allProviders": "すべての提供元",
+    "allProviders": "すべてのアプリ",
     "groupMode": "セッションのグループ",
     "refresh": "更新",
     "selectSessions": "セッションを選択",

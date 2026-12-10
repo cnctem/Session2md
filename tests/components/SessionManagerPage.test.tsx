@@ -299,13 +299,26 @@ describe("SessionManagerPage", () => {
     expect(document.querySelector("[data-compact]")).toBeNull();
   });
 
-  it("lists every visible agent with its icon in the source filter", async () => {
+  it("lists every visible agent with its icon and session count", async () => {
+    vi.spyOn(sessionsApi, "list").mockResolvedValue([
+      SESSION,
+      {
+        ...SESSION,
+        sessionId: "session-1b",
+        title: "Second claude session",
+        sourcePath: "/tmp/project/session-1b.jsonl",
+      },
+      CODEX_SESSION,
+    ]);
     const user = userEvent.setup();
     renderPage();
 
     await screen.findByText("Runtime contract");
-    await user.click(screen.getByRole("combobox", { name: "供应商筛选" }));
+    const trigger = screen.getByRole("combobox", { name: "供应商筛选" });
+    expect(trigger).toHaveTextContent("全部应用");
+    expect(trigger).toHaveTextContent("3");
 
+    await user.click(trigger);
     const options = await screen.findAllByRole("option");
     expect(options).toHaveLength(SESSION_APP_IDS.length + 1);
     for (const option of options) {
@@ -314,7 +327,14 @@ describe("SessionManagerPage", () => {
         option.textContent ?? "",
       ).not.toBeNull();
     }
-    expect(screen.getByRole("option", { name: "Claude" })).toBeInTheDocument();
+    expect(options[0]).toHaveTextContent("全部应用");
+    expect(options[0]).toHaveTextContent("3");
+    expect(screen.getByRole("option", { name: /^Claude/ })).toHaveTextContent(
+      "2",
+    );
+    expect(screen.getByRole("option", { name: /^Codex/ })).toHaveTextContent(
+      "1",
+    );
   });
 
   it("honours the agent display setting for the filter and the list", async () => {
@@ -328,12 +348,15 @@ describe("SessionManagerPage", () => {
     await screen.findByText("Codex contract");
     expect(screen.queryByText("Runtime contract")).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole("combobox", { name: "供应商筛选" }));
+    const trigger = screen.getByRole("combobox", { name: "供应商筛选" });
+    expect(trigger).toHaveTextContent("1");
+    await user.click(trigger);
+
     const options = await screen.findAllByRole("option");
     expect(options).toHaveLength(SESSION_APP_IDS.length);
-    expect(screen.getByRole("option", { name: "Codex" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: /^Codex/ })).toBeInTheDocument();
     expect(
-      screen.queryByRole("option", { name: "Claude" }),
+      screen.queryByRole("option", { name: /^Claude/ }),
     ).not.toBeInTheDocument();
   });
 });

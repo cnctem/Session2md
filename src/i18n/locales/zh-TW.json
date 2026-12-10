@@ -1328,7 +1328,7 @@
     "sessionDeletedNamed": "已刪除工作階段「{{title}}」",
     "remoteImage": "遠端圖片",
     "copilotDeleteHint": "請在 GitHub Copilot CLI 中刪除此工作階段，以保持工作階段儲存一致",
-    "allProviders": "全部來源",
+    "allProviders": "全部應用",
     "groupMode": "會話分組",
     "refresh": "重新整理",
     "selectSessions": "選擇會話",

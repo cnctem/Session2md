@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useCallback,
   useDeferredValue,
   useEffect,
@@ -46,6 +47,7 @@ import {
   Select,
   SelectContent,
   SelectItem,
+  SelectSeparator,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
@@ -293,19 +295,39 @@ export function SessionManagerPage({
     selected?.sourcePath,
   );
 
+  // 来源列表里的会话数：按「Agent 显示」统计，不受搜索和当前筛选影响。
+  const providerCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const session of sessions) {
+      if (hiddenProviderIds.has(session.providerId)) continue;
+      counts.set(session.providerId, (counts.get(session.providerId) ?? 0) + 1);
+    }
+    return counts;
+  }, [hiddenProviderIds, sessions]);
+  const totalSessionCount = useMemo(
+    () =>
+      Array.from(providerCounts.values()).reduce(
+        (total, count) => total + count,
+        0,
+      ),
+    [providerCounts],
+  );
+
   const providerOptions = useMemo(
     () =>
       ["all", ...shownProviderIds].map((id) => ({
         id,
         label:
           id === "all"
-            ? t("sessionManager.allProviders", { defaultValue: "全部来源" })
+            ? t("sessionManager.allProviders", { defaultValue: "全部应用" })
             : getProviderLabel(id, t),
+        count: id === "all" ? totalSessionCount : (providerCounts.get(id) ?? 0),
       })),
-    [shownProviderIds, t],
+    [providerCounts, shownProviderIds, t, totalSessionCount],
   );
-  const selectedProviderLabel =
-    providerOptions.find((option) => option.id === providerFilter)?.label ?? "";
+  const selectedProvider =
+    providerOptions.find((option) => option.id === providerFilter) ??
+    providerOptions[0];
 
   const groups = useMemo(() => {
     if (groupMode === "time") {
@@ -535,43 +557,59 @@ export function SessionManagerPage({
             </Button>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
             <Select value={providerFilter} onValueChange={setProviderFilter}>
               <SelectTrigger
-                className="h-8 min-w-0 flex-1 overflow-hidden text-caption"
+                className="h-8 min-w-0 flex-1 overflow-hidden px-2 text-caption"
                 aria-label={t("sessionManager.providerFilterTooltip", {
                   defaultValue: "按来源筛选",
                 })}
-                title={selectedProviderLabel}
+                title={selectedProvider?.label}
               >
-                <span className="flex min-w-0 items-center gap-2">
+                <span className="flex min-w-0 flex-1 items-center gap-1">
                   <span
                     aria-hidden="true"
-                    className="flex shrink-0 items-center"
+                    className="hidden shrink-0 items-center lg:flex"
                   >
                     <SessionProviderIcon
                       providerId={providerFilter}
                       size={14}
                     />
                   </span>
-                  <span className="truncate max-lg:hidden">
-                    {selectedProviderLabel}
+                  <span className="min-w-0 truncate">
+                    {selectedProvider?.label}
+                  </span>
+                  <span className="ms-auto shrink-0 text-badge text-fg-3 max-lg:hidden">
+                    {selectedProvider?.count}
                   </span>
                 </span>
               </SelectTrigger>
-              <SelectContent>
+              <SelectContent className="min-w-[248px]">
                 {providerOptions.map((option) => (
-                  <SelectItem key={option.id} value={option.id}>
-                    <span className="flex min-w-0 items-center gap-2">
-                      <span
-                        aria-hidden="true"
-                        className="flex shrink-0 items-center"
-                      >
-                        <SessionProviderIcon providerId={option.id} size={14} />
+                  <Fragment key={option.id}>
+                    <SelectItem value={option.id}>
+                      <span className="flex min-w-0 items-center gap-2">
+                        <span
+                          aria-hidden="true"
+                          className="flex shrink-0 items-center"
+                        >
+                          <SessionProviderIcon
+                            providerId={option.id}
+                            size={14}
+                          />
+                        </span>
+                        <span className="min-w-0 flex-1 truncate">
+                          {option.label}
+                        </span>
+                        <span className="shrink-0 text-badge tabular-nums text-fg-3">
+                          {option.count}
+                        </span>
                       </span>
-                      <span className="truncate">{option.label}</span>
-                    </span>
-                  </SelectItem>
+                    </SelectItem>
+                    {option.id === "all" && (
+                      <SelectSeparator className="bg-border" />
+                    )}
+                  </Fragment>
                 ))}
               </SelectContent>
             </Select>
@@ -581,7 +619,7 @@ export function SessionManagerPage({
               onValueChange={(value) => setGroupMode(value as GroupMode)}
             >
               <SelectTrigger
-                className="h-8 w-[84px] text-caption"
+                className="h-8 w-[76px] text-caption"
                 aria-label={t("sessionManager.groupMode", {
                   defaultValue: "分组方式",
                 })}

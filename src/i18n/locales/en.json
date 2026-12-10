@@ -1327,7 +1327,7 @@
     "sessionDeletedNamed": "Deleted session “{{title}}”",
     "remoteImage": "Remote image",
     "copilotDeleteHint": "Delete this session in GitHub Copilot CLI so its session store stays consistent",
-    "allProviders": "All providers",
+    "allProviders": "All apps",
     "groupMode": "Group sessions",
     "refresh": "Refresh",
     "selectSessions": "Select sessions",

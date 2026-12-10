@@ -1327,7 +1327,7 @@
     "sessionDeletedNamed": "已删除会话「{{title}}」",
     "remoteImage": "远程图片",
     "copilotDeleteHint": "请在 GitHub Copilot CLI 中删除此会话，以保持会话存储一致",
-    "allProviders": "全部来源",
+    "allProviders": "全部应用",
     "groupMode": "会话分组",
     "refresh": "刷新",
     "selectSessions": "选择会话",
