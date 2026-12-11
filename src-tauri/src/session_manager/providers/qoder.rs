@@ -2,7 +2,7 @@
 //! schema as Claude. Reuse its reader while keeping discovery and roots separate.
 use super::{
     claude,
-    utils::{FileParseCache, ScanStatus},
+    utils::{persistent_scan_cache, FileParseCache, ScanStatus},
 };
 use crate::{
     app_config::AppType,
@@ -14,8 +14,8 @@ use std::{
     sync::LazyLock,
 };
 
-static GLOBAL_CACHE: LazyLock<FileParseCache> = LazyLock::new(FileParseCache::new);
-static CN_CACHE: LazyLock<FileParseCache> = LazyLock::new(FileParseCache::new);
+static GLOBAL_CACHE: LazyLock<FileParseCache> = LazyLock::new(|| persistent_scan_cache("qoder"));
+static CN_CACHE: LazyLock<FileParseCache> = LazyLock::new(|| persistent_scan_cache("qoder-cn"));
 
 /// 两个版本的会话都列出来，各自带着对应版本的恢复命令。
 pub fn session_roots() -> Vec<PathBuf> {

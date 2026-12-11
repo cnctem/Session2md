@@ -12,8 +12,8 @@ use crate::session_manager::{SessionMessage, SessionMeta};
 use super::pi_blocks::PiTranscript;
 use super::utils::for_each_jsonl_value;
 use super::utils::{
-    extract_text, parse_timestamp_to_ms, path_basename, truncate_summary, FileParseCache,
-    ScanStatus, TITLE_MAX_CHARS,
+    extract_text, parse_timestamp_to_ms, path_basename, persistent_scan_cache, truncate_summary,
+    FileParseCache, ScanStatus, TITLE_MAX_CHARS,
 };
 use crate::session_manager::terminal::shell_escape;
 
@@ -25,8 +25,8 @@ pub(crate) const MAX_SESSION_BYTES: u64 = 128 * 1024 * 1024;
 /// 列表元数据按 `(mtime, len)` 缓存；会话正文只在首次扫描或文件变化时读取。
 /// Pi 与 OMP 可能通过 `PI_CODING_AGENT_SESSION_DIR` 指向同一目录，缓存必须按
 /// dialect 分开，否则会把一条会话的 `providerId`/恢复命令串到另一个来源。
-static PI_PARSE_CACHE: LazyLock<FileParseCache> = LazyLock::new(FileParseCache::new);
-static OMP_PARSE_CACHE: LazyLock<FileParseCache> = LazyLock::new(FileParseCache::new);
+static PI_PARSE_CACHE: LazyLock<FileParseCache> = LazyLock::new(|| persistent_scan_cache("pi"));
+static OMP_PARSE_CACHE: LazyLock<FileParseCache> = LazyLock::new(|| persistent_scan_cache("omp"));
 
 fn parse_cache_for(d: &Dialect) -> &'static FileParseCache {
     if d.provider_id == "omp" {

@@ -6,7 +6,7 @@
 > 范围：启动加载、会话列表、筛选/分组/布局切换、打开会话、正文索引、删除与刷新
 > 说明：调查期间 `src/components/sessions/reader/` 有并行的目录面板改动；阶段 A 没有触碰该目录，列表页与后端结论不受影响。
 >
-> **实施状态（2026-12-11）：阶段 A、B 已落地。** 阶段 A：列表改为 `SessionList` 虚拟化，`SessionItem` 加 `memo` + 稳定回调，页面改用 `useSessionsQuery`（30s staleTime、关闭窗口获焦重扫），并移除了页面层常驻的 `buildTurns`。阶段 B：索引同步等列表成功后再空闲启动；DSH/Pi 列表元数据接入 `FileParseCache`；隐藏 provider 在扫描前剔除；删除成功后先局部更新列表缓存。阶段 C 未实施。
+> **实施状态（2026-12-11）：阶段 A、B、C 已落地。** 阶段 A：列表改为 `SessionList` 虚拟化，`SessionItem` 加 `memo` + 稳定回调，页面改用 `useSessionsQuery`（30s staleTime、关闭窗口获焦重扫），并移除了页面层常驻的 `buildTurns`。阶段 B：索引同步等列表成功后再空闲启动；DSH/Pi 列表元数据接入 `FileParseCache`；隐藏 provider 在扫描前剔除；删除成功后先局部更新列表缓存。阶段 C：DSH 改为前缀元数据扫描，`FileParseCache` 增加跨进程快照，页面/阅读器/语言包拆包，索引进度节流。
 >
 > 下文的代码行号以阶段 A 之前的快照为准；阶段 A 之后列表渲染已迁到 `src/components/sessions/SessionList.tsx`。
 
@@ -366,16 +366,16 @@ onToggleChecked={() => toggleChecked(key)}
 3. 隐藏 provider 在扫描前剔除：`list_sessions` 先读设置，将 hidden 集合传给扫描器；索引扫描同样跳过 hidden provider 并清理其旧索引。
 4. 删除成功后先 `setQueryData` 移除成功的行，再后台 `invalidateQueries` 与文件系统对齐。
 
-验收结果：本机 1973 个会话，`list_sessions` 冷扫描约 1699ms，进程内第二次约 16ms（阶段 B 前约 1.66s）；启动不再出现两遍扫描；删除后行立即消失。冷启动首次扫描仍需等首次解析，留给阶段 C 的跨进程缓存/轻量扫描。
+验收结果：本机 1973 个会话，`list_sessions` 冷扫描约 1699ms，进程内第二次约 16ms（阶段 B 前约 1.66s）；启动不再出现两遍扫描；删除后行立即消失。冷启动首次扫描仍需等首次解析；这一点已由阶段 C 的跨进程缓存和 DSH 前缀扫描继续压低。
 
-### 阶段 C（2–4 天，冷启动与首包）
+### 阶段 C（已完成，2026-12-11）
 
-1. DSH 元数据专用扫描（header + 首个 user 消息 + mtime/tail），不要构建完整消息。
-2. 跨进程 `SessionMeta` 快照（JSON/SQLite 均可），启动先返回缓存，后台校验刷新。
-3. `SessionReader` 或页面 `lazy` 拆包；locale 按语言动态加载；`manualChunks` 拆 vendor。
-4. 索引进度 UI 独立组件/节流。
+1. **DSH 前缀元数据扫描**：只解压/读取开头 1MB（`METADATA_PREFIX_BYTES`），取 header、首条真人提问和文件 mtime；不再为列表构建完整消息。首条提问不在前缀内时才回退整份解析。
+2. **跨进程 `SessionMeta` 快照**：`FileParseCache` 可持久化到 `<app config>/session-scan-cache/<provider>.json`，按 `(mtime, len)` 命中；DSH/Pi/Codex/Claude/Copilot/Qoder 均已接入，Pi/OMP 分开存储。快照带版本号，损坏/旧版本自动丢弃；测试环境不写真实配置目录。
+3. **首包拆分**：App 页面、设置页、更新弹窗、`SessionReader` 均改为 `lazy` + `Suspense`；阅读器导出依赖在使用时动态加载；四套 locale 改为按语言动态加载，首屏只加载当前语言。
+4. **索引进度节流**：`session-index-status` 事件最多每 500ms 触发一次页面状态更新；列表本身已 memo 化，不再随进度重渲染。
 
-验收：冷启动到列表可交互 < 500ms（缓存命中）；首包 < 700KB（gzip < 250KB）；索引运行期间列表交互不抖。
+验收结果：本机 1973 个会话，持久化缓存命中时 `list_sessions` 约 **25ms**（重启进程后）；无缓存首次扫描约 **0.76s**（阶段 C 前约 1.70s）。首屏 JS 约 **694KB / gzip 230KB**（主 chunk 394.69KB、列表 chunk 90.95KB、中文语言包 155.01KB、图标 chunk 53.52KB），均低于目标；阅读器/导出/其他语言包按需加载。
 
 ### 阶段 D（可选）
 
@@ -409,6 +409,8 @@ onToggleChecked={() => toggleChecked(key)}
 - 2000 行 `SessionItem` jsdom 探针：首次 502ms，选中重渲染 244ms（第二次相同值 85ms，属于 React bail-out）。
 - 阶段 A 后同类探针（`SessionList` 虚拟化，mock 只返回 20 个可视行）：2000 个会话首次渲染约 100ms，选中重渲染约 26ms。
 - 阶段 B 后 `list_sessions`：冷扫描约 1699ms，进程内第二次约 16ms、第三次约 17ms（1973 个会话）。
+- 阶段 C 后 `list_sessions`：无持久化快照时约 763ms（DSH 前缀扫描）；用临时 HOME + 真实会话目录符号链接测跨进程快照，首次约 566ms、重启进程后约 25ms、再次约 17ms。
+- 阶段 C 构建：首屏 JS 主 chunk 394.69KB（gzip 126.86KB）+ 列表 chunk 90.95KB（gzip 31.03KB）+ 当前语言 block 155.01KB（gzip 53.17KB）+ 图标 chunk 53.52KB（gzip 18.44KB），合计约 693.5KB / gzip 230.1KB；阅读器/导出/其他语言包为按需 chunk。
 - `vite build`：单 chunk 1,767.76KB（gzip 558.71KB），2214 modules；4 套 locale 字符串约 500KB。
 - 本机正文索引文件：`~/Library/Application Support/session2md/session-index.db`，约 146MB（这是构建后的结果，不是启动时必建，但说明索引维护的磁盘成本）。
 
@@ -416,7 +418,7 @@ onToggleChecked={() => toggleChecked(key)}
 
 ## 8. 调查边界
 
-- 阶段 A、B 的性能补丁已落地；阶段 C 仍只是建议，未实施。
+- 阶段 A、B、C 的性能补丁已落地。
 - 阶段 A、B 未触碰 `reader/` 目录；下文的调查时行号以当时快照为准，最新实现见 `SessionList.tsx` 等文件。
 - 未在真实 WebView 上做 DevTools Performance 采样；真实布局/绘制数字会与 jsdom/headless 有差异，但静态路径和 O(n) 结论不依赖具体毫秒数。
 - `upstream/main` 只作为设计参考；它是 cc-switch 的会话二级页，不能整体 merge，移植时应按本项目的左右分栏和 30 provider 产品形态裁剪。

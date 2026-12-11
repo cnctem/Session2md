@@ -1,10 +1,6 @@
 import { ArrowLeft, FileDown, Settings, SlidersHorizontal } from "lucide-react";
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { SessionManagerPage } from "@/components/sessions/SessionManagerPage";
-import { AppUpdateDialog } from "@/components/session-settings/AppUpdateDialog";
-import { AutoUpdatePreferenceDialog } from "@/components/session-settings/AutoUpdatePreferenceDialog";
-import { Session2mdSettingsPage } from "@/components/session-settings/Session2mdSettingsPage";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -17,7 +13,7 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import { useAppUpdate } from "@/hooks/useAppUpdate";
 import { cn } from "@/lib/utils";
 import { useSession2mdSettingsQuery } from "@/lib/query/session2mdSettings";
-import { sessionMenuItemClass } from "@/components/sessions/SessionItem";
+import { sessionMenuItemClass } from "@/components/sessions/sessionMenu";
 import { useReaderT } from "@/components/sessions/reader/i18n";
 import type { ReaderFilter } from "@/components/sessions/reader/turns";
 import {
@@ -26,6 +22,27 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+
+const SessionManagerPage = lazy(() =>
+  import("@/components/sessions/SessionManagerPage").then((module) => ({
+    default: module.SessionManagerPage,
+  })),
+);
+const Session2mdSettingsPage = lazy(() =>
+  import("@/components/session-settings/Session2mdSettingsPage").then(
+    (module) => ({ default: module.Session2mdSettingsPage }),
+  ),
+);
+const AppUpdateDialog = lazy(() =>
+  import("@/components/session-settings/AppUpdateDialog").then((module) => ({
+    default: module.AppUpdateDialog,
+  })),
+);
+const AutoUpdatePreferenceDialog = lazy(() =>
+  import("@/components/session-settings/AutoUpdatePreferenceDialog").then(
+    (module) => ({ default: module.AutoUpdatePreferenceDialog }),
+  ),
+);
 
 // 阅读页的视图偏好提到了顶栏，属于全局设置，跨会话（也跨重启）沿用
 const VIEW_FILTER_STORAGE_KEY = "session2md.readerView.filter";
@@ -58,6 +75,18 @@ const store = (key: string, value: string) => {
     // 隐私模式等写不了 localStorage：只在本次生效
   }
 };
+
+function PageLoading() {
+  const { t } = useTranslation();
+  return (
+    <div
+      role="status"
+      className="flex h-full items-center justify-center text-body text-fg-2"
+    >
+      {t("common.loading", { defaultValue: "加载中…" })}
+    </div>
+  );
+}
 
 function App() {
   const { t } = useTranslation();
@@ -186,23 +215,31 @@ function App() {
         </div>
       </header>
       <main className="min-h-0 flex-1">
-        {isSettingsPage ? (
-          <Session2mdSettingsPage update={appUpdate} />
-        ) : (
-          <SessionManagerPage
-            filter={filter}
-            expandAll={expandAll}
-            showInjected={showInjected}
+        <Suspense fallback={<PageLoading />}>
+          {isSettingsPage ? (
+            <Session2mdSettingsPage update={appUpdate} />
+          ) : (
+            <SessionManagerPage
+              filter={filter}
+              expandAll={expandAll}
+              showInjected={showInjected}
+            />
+          )}
+        </Suspense>
+      </main>
+      <Suspense fallback={null}>
+        {pendingAutoUpdatePreference && (
+          <AutoUpdatePreferenceDialog settings={pendingAutoUpdatePreference} />
+        )}
+        {appUpdate.startupUpdateInfo && (
+          <AppUpdateDialog
+            update={appUpdate.startupUpdateInfo}
+            currentVersion={appUpdate.currentVersion}
+            onDismiss={appUpdate.dismissStartupUpdate}
+            onSkipVersion={appUpdate.skipStartupUpdate}
           />
         )}
-      </main>
-      <AutoUpdatePreferenceDialog settings={pendingAutoUpdatePreference} />
-      <AppUpdateDialog
-        update={appUpdate.startupUpdateInfo}
-        currentVersion={appUpdate.currentVersion}
-        onDismiss={appUpdate.dismissStartupUpdate}
-        onSkipVersion={appUpdate.skipStartupUpdate}
-      />
+      </Suspense>
     </div>
   );
 }

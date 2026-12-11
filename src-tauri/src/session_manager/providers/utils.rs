@@ -3,9 +3,10 @@ use std::fs::File;
 use std::io::{self, BufRead, BufReader, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::SystemTime;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use chrono::{DateTime, FixedOffset};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::session_manager::model::ContentRef;
@@ -66,18 +67,59 @@ pub const TITLE_MAX_CHARS: usize = 80;
 /// 线程标题）要在拿到缓存结果后再叠加。
 pub struct FileParseCache {
     entries: Mutex<HashMap<PathBuf, CachedParse>>,
+    /// 可选的跨进程快照；只保存元数据，不保存会话正文。
+    storage: Option<PathBuf>,
 }
 
 struct CachedParse {
-    modified: Option<SystemTime>,
+    modified_ns: Option<u64>,
     len: u64,
     meta: Option<SessionMeta>,
 }
 
+#[derive(Serialize, Deserialize)]
+struct PersistedCache {
+    version: u32,
+    entries: Vec<PersistedEntry>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct PersistedEntry {
+    path: PathBuf,
+    modified_ns: Option<u64>,
+    len: u64,
+    meta: Option<SessionMeta>,
+}
+
+/// 缓存格式版本；`SessionMeta` 字段或解析规则变化时递增，旧快照直接丢弃。
+const CACHE_VERSION: u32 = 1;
+
+fn modified_ns(time: Option<SystemTime>) -> Option<u64> {
+    time?
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .map(|duration| duration.as_nanos().min(u64::MAX as u128) as u64)
+}
+
 impl FileParseCache {
     pub fn new() -> Self {
+        Self::with_storage(None)
+    }
+
+    /// 从磁盘快照恢复会话元数据；文件缺失/损坏时按空缓存启动。
+    #[cfg_attr(test, allow(dead_code))]
+    pub(crate) fn persistent(path: PathBuf) -> Self {
+        Self::with_storage(Some(path))
+    }
+
+    fn with_storage(storage: Option<PathBuf>) -> Self {
+        let entries = storage
+            .as_ref()
+            .map(|path| load_persisted(path))
+            .unwrap_or_default();
         Self {
-            entries: Mutex::new(HashMap::new()),
+            entries: Mutex::new(entries),
+            storage,
         }
     }
 
@@ -138,26 +180,30 @@ impl FileParseCache {
 
         let mut next = HashMap::with_capacity(files.len());
         let mut sessions = Vec::new();
+        let mut changed = false;
         for path in files {
-            let (modified, len) = match std::fs::metadata(&path) {
-                Ok(meta) => (meta.modified().ok(), meta.len()),
+            let (modified_ns, len) = match std::fs::metadata(&path) {
+                Ok(meta) => (modified_ns(meta.modified().ok()), meta.len()),
                 Err(error) => {
                     status.record::<(), _>(Err(error));
                     continue;
                 }
             };
             let meta = match previous.remove(&path) {
-                Some(entry) if entry.modified == modified && entry.len == len => entry.meta,
-                _ => match parse(&path, status) {
-                    Ok(meta) => meta,
-                    // 读不了（权限、被占用等）不缓存：否则恢复读取后文件没变，
-                    // 会一直命中「没有会话」，直到文件改动或重启
-                    Err(err) => {
-                        status.incomplete = true;
-                        log::debug!("会话文件暂时读取失败，下轮重试 {}: {err}", path.display());
-                        continue;
+                Some(entry) if entry.modified_ns == modified_ns && entry.len == len => entry.meta,
+                _ => {
+                    changed = true;
+                    match parse(&path, status) {
+                        Ok(meta) => meta,
+                        // 读不了（权限、被占用等）不缓存：否则恢复读取后文件没变，
+                        // 会一直命中「没有会话」，直到文件改动或重启
+                        Err(err) => {
+                            status.incomplete = true;
+                            log::debug!("会话文件暂时读取失败，下轮重试 {}: {err}", path.display());
+                            continue;
+                        }
                     }
-                },
+                }
             };
             if let Some(meta) = &meta {
                 sessions.push(meta.clone());
@@ -165,19 +211,98 @@ impl FileParseCache {
             next.insert(
                 path,
                 CachedParse {
-                    modified,
+                    modified_ns,
                     len,
                     meta,
                 },
             );
         }
 
+        // 旧快照里没在本轮文件列表中的条目也意味着缓存需要更新（删除/重命名）。
+        if !previous.is_empty() {
+            changed = true;
+        }
+        let persisted = if changed && !status.incomplete {
+            self.storage.as_ref().map(|_| PersistedCache {
+                version: CACHE_VERSION,
+                entries: next
+                    .iter()
+                    .map(|(path, entry)| PersistedEntry {
+                        path: path.clone(),
+                        modified_ns: entry.modified_ns,
+                        len: entry.len,
+                        meta: entry.meta.clone(),
+                    })
+                    .collect(),
+            })
+        } else {
+            None
+        };
+
         let mut guard = self.entries.lock().unwrap_or_else(|poisoned| {
             self.entries.clear_poison();
             poisoned.into_inner()
         });
         *guard = next;
+        drop(guard);
+
+        if let (Some(path), Some(persisted)) = (self.storage.as_ref(), persisted) {
+            save_persisted(path, &persisted);
+        }
         sessions
+    }
+}
+
+fn load_persisted(path: &Path) -> HashMap<PathBuf, CachedParse> {
+    let Ok(data) = std::fs::read(path) else {
+        return HashMap::new();
+    };
+    let Ok(cache) = serde_json::from_slice::<PersistedCache>(&data) else {
+        log::warn!("Ignoring unreadable session scan cache");
+        return HashMap::new();
+    };
+    if cache.version != CACHE_VERSION {
+        return HashMap::new();
+    }
+    cache
+        .entries
+        .into_iter()
+        .map(|entry| {
+            (
+                entry.path,
+                CachedParse {
+                    modified_ns: entry.modified_ns,
+                    len: entry.len,
+                    meta: entry.meta,
+                },
+            )
+        })
+        .collect()
+}
+
+fn save_persisted(path: &Path, cache: &PersistedCache) {
+    let Ok(data) = serde_json::to_vec(cache) else {
+        return;
+    };
+    if let Err(error) = crate::config::atomic_write(path, &data) {
+        log::warn!("Failed to persist session scan cache: {error}");
+    }
+}
+
+/// 每个 provider 一份跨进程元数据快照。测试使用内存缓存，避免读写真实配置目录。
+pub(crate) fn persistent_scan_cache(provider: &str) -> FileParseCache {
+    #[cfg(test)]
+    {
+        let _ = provider;
+        FileParseCache::new()
+    }
+    #[cfg(not(test))]
+    {
+        FileParseCache::persistent(
+            crate::config::get_app_config_dir()
+                .join("session-scan-cache")
+                .join(format!("{provider}.json")),
+        )
     }
 }
 
@@ -548,6 +673,42 @@ mod tests {
         // 成功后才进缓存：再扫不重新解析
         assert_eq!(cache.scan(vec![a], parse).len(), 1);
         assert_eq!(calls.get(), 3);
+    }
+
+    #[test]
+    fn persistent_cache_reuses_metadata_across_instances() {
+        use std::cell::Cell;
+
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("a.jsonl");
+        let cache_path = dir.path().join("scan-cache.json");
+        std::fs::write(&source, "alpha").unwrap();
+
+        let first = FileParseCache::persistent(cache_path.clone());
+        let calls = Cell::new(0);
+        let parse = |path: &Path| {
+            calls.set(calls.get() + 1);
+            Ok(meta_from_file(path))
+        };
+        assert_eq!(first.scan(vec![source.clone()], parse).len(), 1);
+        assert_eq!(calls.get(), 1);
+        assert!(cache_path.exists());
+
+        let reloaded = FileParseCache::persistent(cache_path);
+        let reloaded_calls = Cell::new(0);
+        let parse_reloaded = |path: &Path| {
+            reloaded_calls.set(reloaded_calls.get() + 1);
+            Ok(meta_from_file(path))
+        };
+        let sessions = reloaded.scan(vec![source.clone()], parse_reloaded);
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0].session_id, "alpha");
+        assert_eq!(reloaded_calls.get(), 0, "未变化文件应直接命中磁盘快照");
+
+        std::fs::write(&source, "beta").unwrap();
+        let sessions = reloaded.scan(vec![source], parse_reloaded);
+        assert_eq!(sessions[0].session_id, "beta");
+        assert_eq!(reloaded_calls.get(), 1, "变化文件应重新解析并更新快照");
     }
 
     #[test]

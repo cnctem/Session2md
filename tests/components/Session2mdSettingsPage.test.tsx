@@ -75,7 +75,8 @@ vi.mock("react-i18next", async (importOriginal) => {
             "sessionSettings.search.body.description":
               "Body search description",
             "sessionSettings.search.saveFailed": "Save search failed",
-            "sessionSettings.search.clearFailed": "Failed to delete the search index",
+            "sessionSettings.search.clearFailed":
+              "Failed to delete the search index",
             "sessionSettings.about.title": "About Session2md",
             "sessionSettings.about.description": "App information",
             "sessionSettings.about.appDescription": "Session2md summary",
@@ -190,7 +191,7 @@ describe("Session2mdSettingsPage", () => {
   it("opens from the header and returns to the session manager", async () => {
     renderWithProviders(<App />);
 
-    expect(screen.getByText("session-manager")).toBeInTheDocument();
+    expect(await screen.findByText("session-manager")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /Settings|设置/ }));
 
     expect(
@@ -201,7 +202,7 @@ describe("Session2mdSettingsPage", () => {
         name: /Back to Session Manager|返回会话管理/,
       }),
     );
-    expect(screen.getByText("session-manager")).toBeInTheDocument();
+    expect(await screen.findByText("session-manager")).toBeInTheDocument();
   });
 
   it("keeps the global view controls in the header and persists them", async () => {

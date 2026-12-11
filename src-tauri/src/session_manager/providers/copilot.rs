@@ -13,7 +13,8 @@ use std::sync::LazyLock;
 
 const PROVIDER_ID: &str = "copilot";
 
-static PARSE_CACHE: LazyLock<utils::FileParseCache> = LazyLock::new(utils::FileParseCache::new);
+static PARSE_CACHE: LazyLock<utils::FileParseCache> =
+    LazyLock::new(|| utils::persistent_scan_cache("copilot"));
 
 pub(crate) fn session_roots() -> Vec<PathBuf> {
     vec![crate::copilot_config::session_state_dir()]

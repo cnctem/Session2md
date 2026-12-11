@@ -7,6 +7,7 @@ import { cn } from "@/lib/utils";
 import type { SessionMeta } from "@/types";
 
 import { SessionProviderIcon } from "./SessionProviderIcon";
+import { sessionMenuItemClass } from "./sessionMenu";
 import {
   formatRelativeTime,
   formatSessionTitle,
@@ -14,7 +15,7 @@ import {
   getProviderLabel,
 } from "./utils";
 
-export const sessionMenuItemClass = "h-8 rounded-control px-2.5 text-body";
+export { sessionMenuItemClass };
 
 interface SessionItemProps {
   session: SessionMeta;

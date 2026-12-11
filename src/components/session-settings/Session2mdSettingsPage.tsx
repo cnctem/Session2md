@@ -37,7 +37,7 @@ import {
   session2mdSettingsKey,
   useSession2mdSettingsQuery,
 } from "@/lib/query/session2mdSettings";
-import i18n from "@/i18n";
+import i18n, { ensureLocaleLoaded } from "@/i18n";
 import type { AppUpdateController } from "@/hooks/useAppUpdate";
 
 type LanguageOption = "zh" | "zh-TW" | "en" | "ja";
@@ -126,7 +126,11 @@ export function Session2mdSettingsPage({
   const changeLanguage = (nextLanguage: LanguageOption) => {
     setLanguage(nextLanguage);
     window.localStorage.setItem(LANGUAGE_STORAGE_KEY, nextLanguage);
-    void i18n.changeLanguage(nextLanguage);
+    void ensureLocaleLoaded(nextLanguage)
+      .then(() => i18n.changeLanguage(nextLanguage))
+      .catch((error) => {
+        console.warn("[i18n] Failed to load locale resources", error);
+      });
   };
 
   const saveDirectory = async (

@@ -14,9 +14,12 @@ use std::{
 };
 
 const MAX_BYTES: u64 = 128 * 1024 * 1024;
+/// 列表元数据只读会话开头；首个真人提问通常在开头几百 KB 内。
+const METADATA_PREFIX_BYTES: usize = 1024 * 1024;
 
 /// 列表页只需要元数据；正文只用于首次解析，缓存后按 `(mtime, len)` 复用。
-static PARSE_CACHE: LazyLock<utils::FileParseCache> = LazyLock::new(utils::FileParseCache::new);
+static PARSE_CACHE: LazyLock<utils::FileParseCache> =
+    LazyLock::new(|| utils::persistent_scan_cache("dsh"));
 
 pub fn session_roots() -> Vec<PathBuf> {
     vec![crate::dsh_config::data_dir().join("sessions")]
@@ -62,6 +65,48 @@ pub(crate) fn read_session(path: &Path) -> Result<Vec<u8>, String> {
         offset += size;
     }
     Ok(output)
+}
+
+/// 只解压/读取开头一段，供列表元数据使用；`last_active_at` 取文件 mtime。
+fn read_session_prefix(path: &Path, limit: usize) -> Result<(Vec<u8>, Option<i64>), String> {
+    let metadata = fs::metadata(path).map_err(|error| error.to_string())?;
+    if metadata.len() > MAX_BYTES {
+        return Err("DeepSeek Harness session is too large".into());
+    }
+    let last_active_at = metadata
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .and_then(|duration| i64::try_from(duration.as_millis()).ok());
+
+    if path.extension().is_none_or(|ext| ext != "zstd") {
+        let file = fs::File::open(path).map_err(|error| error.to_string())?;
+        let mut output = Vec::with_capacity(limit.min(metadata.len() as usize));
+        file.take(limit as u64)
+            .read_to_end(&mut output)
+            .map_err(|error| error.to_string())?;
+        return Ok((output, last_active_at));
+    }
+
+    let bytes = fs::read(path).map_err(|error| error.to_string())?;
+    let mut output = Vec::new();
+    let mut offset = 0;
+    while offset < bytes.len() && output.len() < limit {
+        let frame = &bytes[offset..];
+        let size = match zstd::zstd_safe::find_frame_compressed_size(frame) {
+            Ok(size) => size,
+            Err(_) if frame.len() < 4 || frame.starts_with(&[0x28, 0xb5, 0x2f, 0xfd]) => break,
+            Err(_) => return Err("Invalid DeepSeek Harness zstd session".into()),
+        };
+        let decoder =
+            zstd::stream::read::Decoder::new(&frame[..size]).map_err(|error| error.to_string())?;
+        decoder
+            .take((limit - output.len()) as u64)
+            .read_to_end(&mut output)
+            .map_err(|error| error.to_string())?;
+        offset += size;
+    }
+    Ok((output, last_active_at))
 }
 
 fn files(root: &Path) -> Vec<PathBuf> {
@@ -118,7 +163,7 @@ fn scan_with_status(root: &Path, status: &mut utils::ScanStatus) -> Vec<SessionM
 
 /// 只读元数据：解压/解析整份会话在首次扫描时不可避免，之后由 `PARSE_CACHE` 复用。
 fn scan_session_file(root: &Path, path: &Path) -> std::io::Result<Option<SessionMeta>> {
-    let data = read_session(path)
+    let (data, file_modified_at) = read_session_prefix(path, METADATA_PREFIX_BYTES)
         .map_err(|message| std::io::Error::new(std::io::ErrorKind::InvalidData, message))?;
     let mut lines = data.split(|byte| *byte == b'\n');
     let Some(header_line) = lines.next() else {
@@ -135,13 +180,31 @@ fn scan_session_file(root: &Path, path: &Path) -> std::io::Result<Option<Session
         return Ok(None);
     };
     let messages = match parse_messages(&data) {
-        Ok(messages) => messages,
+        Ok(messages) => Some(messages),
         Err(_) => return Ok(None),
     };
-    let title = messages
-        .iter()
-        .find(|message| message.role == "user" && !message.injected)
-        .map(|message| utils::truncate_summary(&message.content, utils::TITLE_MAX_CHARS));
+    let mut title = messages.as_ref().and_then(|messages| {
+        messages
+            .iter()
+            .find(|message| message.role == "user" && !message.injected)
+            .map(|message| utils::truncate_summary(&message.content, utils::TITLE_MAX_CHARS))
+    });
+    // 极少数会话把首条提问埋在很长前缀之后；只有确实截断时才回退整份解析。
+    if title.is_none() && data.len() >= METADATA_PREFIX_BYTES {
+        title =
+            parse_messages(&read_session(path).map_err(|message| {
+                std::io::Error::new(std::io::ErrorKind::InvalidData, message)
+            })?)
+            .ok()
+            .and_then(|messages| {
+                messages
+                    .iter()
+                    .find(|message| message.role == "user" && !message.injected)
+                    .map(|message| {
+                        utils::truncate_summary(&message.content, utils::TITLE_MAX_CHARS)
+                    })
+            });
+    }
     let deletable = header["origin"].as_str() != Some("subagent")
         && path
             .strip_prefix(root)
@@ -154,7 +217,8 @@ fn scan_session_file(root: &Path, path: &Path) -> std::io::Result<Option<Session
         summary: None,
         project_dir: header["cwd"].as_str().map(str::to_string),
         created_at: header["createdAt"].as_i64(),
-        last_active_at: messages.iter().filter_map(|message| message.ts).max(),
+        last_active_at: file_modified_at
+            .or_else(|| messages.and_then(|messages| messages.iter().filter_map(|m| m.ts).max())),
         source_path: Some(path.to_string_lossy().into_owned()),
         resume_command: None,
     }))

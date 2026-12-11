@@ -29,7 +29,7 @@ import {
 } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 import type { SessionMeta, TurnIndex } from "@/types";
-import { sessionMenuItemClass } from "../SessionItem";
+import { sessionMenuItemClass } from "../sessionMenu";
 import {
   canDeleteSession,
   nativeDeleteHintKey,

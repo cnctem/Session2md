@@ -24,7 +24,7 @@ use providers::{
     qoder, qwen, reasonix, teleagent, workbuddy, zcode, zed,
 };
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionMeta {
     /// Whether Session2md may physically delete this session.

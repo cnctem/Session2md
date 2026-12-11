@@ -1,5 +1,7 @@
 import {
   Fragment,
+  lazy,
+  Suspense,
   useCallback,
   useDeferredValue,
   useEffect,
@@ -56,10 +58,7 @@ import type { SessionContentHit, SessionMessage, SessionMeta } from "@/types";
 
 import { SessionList } from "./SessionList";
 import { SessionProviderIcon } from "./SessionProviderIcon";
-import { SessionReader } from "./reader/SessionReader";
-import { buildTurns, type ReaderFilter } from "./reader/turns";
-import { transcriptToMarkdown } from "./reader/exportMarkdown";
-import { getAgentReaderStyle } from "./reader/agentStyles";
+import type { ReaderFilter } from "./reader/turns";
 import { useReaderT } from "./reader/i18n";
 import { SessionExportDialog } from "./SessionExportDialog";
 import {
@@ -71,6 +70,12 @@ import {
   groupSessionsByProject,
   groupSessionsByTime,
 } from "./utils";
+
+const SessionReader = lazy(() =>
+  import("./reader/SessionReader").then((module) => ({
+    default: module.SessionReader,
+  })),
+);
 
 const SESSION_QUERY_KEY = ["sessions"] as const;
 const EMPTY_SESSIONS: SessionMeta[] = [];
@@ -170,6 +175,7 @@ export function SessionManagerPage({
     total: number;
   } | null>(null);
   const indexSyncStarted = useRef(false);
+  const lastIndexStatusAt = useRef(0);
 
   useEffect(() => {
     try {
@@ -208,7 +214,15 @@ export function SessionManagerPage({
     let dispose: (() => void) | undefined;
     void listen<{ running: boolean; processed: number; total: number }>(
       "session-index-status",
-      (event) => setIndexStatus(event.payload),
+      (event) => {
+        const now = Date.now();
+        // 索引进度每 25 个会话发一次；节流，避免索引期间整页持续重渲染。
+        if (event.payload.running && now - lastIndexStatusAt.current < 500) {
+          return;
+        }
+        lastIndexStatusAt.current = now;
+        setIndexStatus(event.payload);
+      },
     ).then((unlisten) => {
       dispose = unlisten;
     });
@@ -494,6 +508,15 @@ export function SessionManagerPage({
     ) => {
       if (!selected) return "";
       if (format === "reader") {
+        const [
+          { buildTurns },
+          { transcriptToMarkdown },
+          { getAgentReaderStyle },
+        ] = await Promise.all([
+          import("./reader/turns"),
+          import("./reader/exportMarkdown"),
+          import("./reader/agentStyles"),
+        ]);
         const turns = buildTurns(transcript.messages);
         return transcriptToMarkdown(formatSessionTitle(selected), turns, {
           style: getAgentReaderStyle(selected.providerId),
@@ -773,34 +796,45 @@ export function SessionManagerPage({
 
       <main className="flex min-w-0 flex-1 flex-col">
         {selected ? (
-          <SessionReader
-            session={selected}
-            appName={getProviderLabel(selected.providerId, t)}
-            transcript={transcript}
-            listQuery={searchMode === "metadata" ? deferredQuery : ""}
-            initialFind={
-              searchMode === "content" && deferredQuery.trim()
-                ? { query: deferredQuery.trim() }
-                : undefined
+          <Suspense
+            fallback={
+              <div
+                role="status"
+                className="flex flex-1 items-center justify-center text-body text-fg-2"
+              >
+                {t("common.loading", { defaultValue: "加载中…" })}
+              </div>
             }
-            filter={filter}
-            expandAll={expandAll}
-            showInjected={showInjected}
-            onCopy={copy}
-            onReload={() => void transcript.refetch()}
-            onDelete={() => {
-              if (!deletable) return;
-              setDeleteTargets([
-                {
-                  providerId: selected.providerId,
-                  sessionId: selected.sessionId,
-                  sourcePath: selected.sourcePath,
-                  title: selected.title,
-                },
-              ]);
-            }}
-            onExportMarkdown={() => setExportOpen(true)}
-          />
+          >
+            <SessionReader
+              session={selected}
+              appName={getProviderLabel(selected.providerId, t)}
+              transcript={transcript}
+              listQuery={searchMode === "metadata" ? deferredQuery : ""}
+              initialFind={
+                searchMode === "content" && deferredQuery.trim()
+                  ? { query: deferredQuery.trim() }
+                  : undefined
+              }
+              filter={filter}
+              expandAll={expandAll}
+              showInjected={showInjected}
+              onCopy={copy}
+              onReload={() => void transcript.refetch()}
+              onDelete={() => {
+                if (!deletable) return;
+                setDeleteTargets([
+                  {
+                    providerId: selected.providerId,
+                    sessionId: selected.sessionId,
+                    sourcePath: selected.sourcePath,
+                    title: selected.title,
+                  },
+                ]);
+              }}
+              onExportMarkdown={() => setExportOpen(true)}
+            />
+          </Suspense>
         ) : (
           <div className="flex flex-1 flex-col items-center justify-center gap-2 p-8 text-center text-fg-3">
             <FolderOpen className="h-8 w-8" strokeWidth={1.25} />
