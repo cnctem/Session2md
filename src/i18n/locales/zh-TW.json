@@ -1078,7 +1078,6 @@
       "expandTimeline": "展開執行過程",
       "collapseTimeline": "收合執行過程",
       "expandAllTimelines": "展開全部過程",
-      "moreFailures": "還有 {{count}} 個失敗",
       "stepExpand": "展開 {{title}} 的詳情",
       "stepCollapse": "收合",
       "status": {

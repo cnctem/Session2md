@@ -13,8 +13,6 @@ export interface SessionTimelineProps {
   /** 本轮 steps 总数（只有思考 / 说明、没有工具时用它当步数） */
   stepTotal: number;
   expanded: boolean;
-  /** 折叠态下没列出的失败步骤数（超过 5 条时） */
-  hiddenFailures: number;
   /** 这一轮没有最终回复（且没中断） */
   noFinal: boolean;
   onToggle: (turnKey: string, expanded: boolean) => void;
@@ -24,14 +22,13 @@ export interface SessionTimelineProps {
 /**
  * 执行过程的折叠摘要行（规则 1）：
  * `执行过程 · 14 步 · 9 个命令 · 改了 2 个文件 · 1 个失败 · ⏱ 2m14s`，为 0 的项不写。
- * 受控 expanded；失败步骤由行模型在下面逐条常显。
+ * 受控 expanded；折叠态下步骤一律不显示，展开后由行模型逐条列出。
  */
 export const SessionTimeline = memo(function SessionTimeline({
   turnKey,
   summary,
   stepTotal,
   expanded,
-  hiddenFailures,
   noFinal,
   onToggle,
   onCopyTurn,
@@ -108,11 +105,6 @@ export const SessionTimeline = memo(function SessionTimeline({
               </span>
             </span>
           ))}
-          {hiddenFailures > 0 && (
-            <span className="ms-2 text-fg-3">
-              {rt("moreFailures", { count: hiddenFailures })}
-            </span>
-          )}
           {noFinal && (
             <span className="ms-2 text-fg-3">{rt("noFinalReply")}</span>
           )}

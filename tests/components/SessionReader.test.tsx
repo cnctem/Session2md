@@ -121,6 +121,21 @@ const stubViewport = (compact: boolean) => {
 /** 步骤行按钮（accessible name 带完整标题与状态） */
 const stepButton = (name: RegExp) => screen.getByRole("button", { name });
 
+/** 依次展开正文里所有折叠的执行过程，直到没有「展开执行过程」按钮 */
+const expandAllTimelines = () => {
+  for (
+    let button = screen.queryAllByRole("button", {
+      name: /^展开执行过程/,
+    })[0];
+    button;
+    button = screen.queryAllByRole("button", {
+      name: /^展开执行过程/,
+    })[0]
+  ) {
+    fireEvent.click(button);
+  }
+};
+
 describe("SessionReader", () => {
   beforeEach(() => {
     onCopy.mockReset();
@@ -139,7 +154,7 @@ describe("SessionReader", () => {
   });
 
   describe("五家 Agent 共用骨架，只换符号、动词与合并规则", () => {
-    it("Claude：⏺ 符号、Name(arg) 标题、失败步骤常显、主题色", () => {
+    it("Claude：⏺ 符号、Name(arg) 标题、失败计入摘要、主题色", () => {
       const { container } = renderReader("claude", fixtures.claude);
 
       expect(
@@ -150,17 +165,27 @@ describe("SessionReader", () => {
           /cargo build 一直报 tokio_util 找不到/,
         ),
       ).toBeInTheDocument();
-      // 第一轮有最终回复 → 执行过程折叠；失败的 Bash 仍常显并带 exit
+      // 第一轮有最终回复 → 执行过程默认折叠，失败步骤不常显，只计入摘要
+      const failedSummary = screen
+        .getAllByRole("button", { name: /^展开执行过程/ })
+        .find((button) => button.textContent?.includes("1 个失败"));
+      expect(failedSummary).toBeDefined();
       expect(
-        screen.getAllByRole("button", { name: /^展开执行过程/ }).length,
-      ).toBeGreaterThan(0);
-      const failed = stepButton(/Bash\(cargo build 2>&1 \| tail -50\)/);
-      expect(failed).toHaveAttribute("aria-expanded", "true");
-      expect(within(failed).getByText("exit 101")).toBeInTheDocument();
+        screen.queryByRole("button", {
+          name: /Bash\(cargo build 2>&1 \| tail -50\)/,
+        }),
+      ).not.toBeInTheDocument();
       // 成功的 Edit 折在摘要里，Claude 显示为 Update
       expect(
         screen.queryByRole("button", { name: /Update\(Cargo\.toml\)/ }),
       ).not.toBeInTheDocument();
+      // 展开执行过程后：Name(arg) 标题、⏺ glyph、失败状态与 exit，步骤仍默认收起
+      fireEvent.click(failedSummary!);
+      const failed = stepButton(/Bash\(cargo build 2>&1 \| tail -50\)/);
+      expect(failed).toHaveAttribute("aria-expanded", "false");
+      expect(within(failed).getByText("⏺")).toBeInTheDocument();
+      expect(within(failed).getByText("失败")).toBeInTheDocument();
+      expect(within(failed).getByText("exit 101")).toBeInTheDocument();
       // 最终回复：⏺ + Agent 名 + 模型
       expect(screen.getAllByText("Claude Code").length).toBeGreaterThan(0);
       expect(screen.getAllByText(/claude-opus-5-5/).length).toBeGreaterThan(0);
@@ -186,17 +211,28 @@ describe("SessionReader", () => {
         msg("assistant", [call("b1")], { turnId: "t1" }),
         msg("tool", [result("b1", "error")], { turnId: "t1" }),
       ]);
-      // 没有最终回复 → 整轮自动展开
+      // 没有最终回复也默认折叠 → 展开后才能看到合并步骤
+      fireEvent.click(
+        screen.getAllByRole("button", { name: /^展开执行过程/ })[0],
+      );
       expect(stepButton(/Called slack 2 times/)).toBeInTheDocument();
     });
 
     it("Codex：• 符号、Ran / Search 动词、连续读取合并为 Explored", () => {
       renderReader("codex", fixtures.codex);
+      // 默认折叠：失败步骤不常显
+      expect(
+        screen.queryByRole("button", {
+          name: /Search rg -n "--legacy" docs/,
+        }),
+      ).not.toBeInTheDocument();
+      // 展开所有执行过程后，失败步骤按默认收起出现
+      expandAllTimelines();
       expect(stepButton(/Search rg -n "--legacy" docs/)).toHaveAttribute(
         "aria-expanded",
-        "true",
+        "false",
       );
-      // 第二轮被中断 → 自动展开，能看到中断的命令
+      // 第二轮被中断：展开后能看到中断的命令
       expect(stepButton(/Ran pnpm build/)).toBeInTheDocument();
       expect(screen.getAllByText("已中断").length).toBeGreaterThan(0);
       // 注入的 AGENTS.md 默认隐藏
@@ -218,6 +254,10 @@ describe("SessionReader", () => {
         msg("assistant", [call("x1")], { turnId: "t1" }),
         msg("tool", [result("x1", "error")], { turnId: "t1" }),
       ]);
+      // 没有最终回复也默认折叠 → 展开执行过程后才能看到合并步骤
+      fireEvent.click(
+        screen.getAllByRole("button", { name: /^展开执行过程/ })[0],
+      );
       const explored = stepButton(/Explored/);
       expect(explored).toHaveTextContent("查看了 1 个文件、搜索 1 次");
       fireEvent.click(explored);
@@ -226,6 +266,11 @@ describe("SessionReader", () => {
 
     it("Gemini：✓ / x 状态符与 ✦ 助手符号", () => {
       renderReader("gemini", fixtures.gemini);
+      // 两轮都默认折叠：先展开执行过程
+      expect(
+        screen.queryByRole("button", { name: /Shell npm run build/ }),
+      ).not.toBeInTheDocument();
+      expandAllTimelines();
       // 第一轮失败的 build 用 x，第二轮被中断的用 -
       const [failed, interrupted] = screen.getAllByRole("button", {
         name: /Shell npm run build/,
@@ -240,19 +285,22 @@ describe("SessionReader", () => {
 
     it("OpenCode：$ / → 图标标题，摘要合计 tokens 与费用", () => {
       renderReader("opencode", fixtures.opencode);
-      expect(stepButton(/\$ bunx biome --version/)).toHaveAttribute(
-        "aria-expanded",
-        "true",
-      );
       const summaries = screen.getAllByRole("button", {
         name: /执行过程/,
       });
       expect(summaries[0].textContent).toMatch(/tok/);
       expect(summaries[0].textContent).toMatch(/\$0\.0\d+/);
+      // 默认折叠：展开第一轮后才能看到失败步骤，且步骤默认收起
+      fireEvent.click(summaries[0]);
+      expect(stepButton(/\$ bunx biome --version/)).toHaveAttribute(
+        "aria-expanded",
+        "false",
+      );
     });
 
     it("Pi：小写动词与 ● 状态符", () => {
       renderReader("pi", fixtures.pi);
+      fireEvent.click(screen.getByRole("button", { name: /^展开执行过程/ }));
       const failed = stepButton(/bash pnpm test -- LoginButton（失败）/);
       expect(within(failed).getByText("●")).toBeInTheDocument();
     });
@@ -266,13 +314,26 @@ describe("SessionReader", () => {
     });
   });
 
-  it("失败步骤常显，输出预览默认展开前 6 行", () => {
+  it("失败步骤随执行过程折叠，展开后详情默认收起、预览 12 行", () => {
     renderReader("claude", fixtures.claude);
+    // 默认折叠：失败步骤不常显
+    expect(
+      screen.queryByRole("region", {
+        name: /Bash\(cargo build 2>&1 \| tail -50\)/,
+      }),
+    ).not.toBeInTheDocument();
+    // 展开执行过程后，失败步骤仍按默认收起
+    fireEvent.click(
+      screen.getAllByRole("button", { name: /^展开执行过程/ })[0],
+    );
+    const failed = stepButton(/Bash\(cargo build 2>&1 \| tail -50\)/);
+    expect(failed).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(failed);
     const region = screen.getByRole("region", {
       name: /Bash\(cargo build 2>&1 \| tail -50\)/,
     });
     expect(region).toHaveTextContent("error[E0433]");
-    expect(region).toHaveTextContent("还有 82 行");
+    expect(region).toHaveTextContent("还有 76 行");
   });
 
   it("参数超过预览上限的 shell 命令：显示「参数」区并按需取完整命令", async () => {
@@ -369,6 +430,11 @@ describe("SessionReader", () => {
         truncated: false,
       });
     renderReader("claude", fixtures.claude);
+    // 先展开执行过程，再点开失败的 Bash 步骤
+    fireEvent.click(
+      screen.getAllByRole("button", { name: /^展开执行过程/ })[0],
+    );
+    fireEvent.click(stepButton(/Bash\(cargo build 2>&1 \| tail -50\)/));
     const region = screen.getByRole("region", {
       name: /Bash\(cargo build 2>&1 \| tail -50\)/,
     });
@@ -1101,74 +1167,79 @@ describe("SessionReader", () => {
       ),
     ).toBeNull();
 
-    renderReader("agy", [
-      msg("user", [text("检查工具展示")], { turnId: "t1" }),
-      msg(
-        "assistant",
-        [
-          call("agy-edit", "edit", {
-            rawName: "multi_replace_file_content",
-            title: `${PROJECT}/src/main.rs`,
-            inputPreview: editInput,
-            inputTotalLen: editInput.length,
-            diff: {
-              files: [
-                {
-                  path: `${PROJECT}/src/main.rs`,
-                  op: "update",
-                  added: 2,
-                  removed: 1,
-                },
-              ],
-              added: 2,
-              removed: 1,
-            },
-          }),
-          call("agy-write-trunc", "write", {
-            rawName: "write_file",
-            title: `${PROJECT}/src/big.rs`,
-            inputPreview: truncatedWriteInput.slice(0, 400),
-            inputTotalLen: truncatedWriteInput.length,
-            diff: {
-              files: [
-                {
-                  path: `${PROJECT}/src/big.rs`,
-                  op: "add",
-                  added: 40,
-                  removed: 0,
-                },
-              ],
-              added: 40,
-              removed: 0,
-            },
-          }),
-          call("agy-cmd", "shell", {
-            rawName: "run_command",
-            title: "export FOO=1…",
-            inputPreview: multiCmdInput,
-            inputTotalLen: multiCmdInput.length,
-          }),
-          call("agy-task", "shell", {
-            rawName: "manage_task",
-            title: "conv-1/task-8",
-            detail: "status",
-            inputPreview: taskInput,
-            inputTotalLen: taskInput.length,
-          }),
-        ],
-        { turnId: "t1" },
-      ),
-      msg(
-        "tool",
-        [
-          result("agy-edit"),
-          result("agy-write-trunc"),
-          result("agy-cmd"),
-          result("agy-task"),
-        ],
-        { turnId: "t1" },
-      ),
-    ]);
+    renderReader(
+      "agy",
+      [
+        msg("user", [text("检查工具展示")], { turnId: "t1" }),
+        msg(
+          "assistant",
+          [
+            call("agy-edit", "edit", {
+              rawName: "multi_replace_file_content",
+              title: `${PROJECT}/src/main.rs`,
+              inputPreview: editInput,
+              inputTotalLen: editInput.length,
+              diff: {
+                files: [
+                  {
+                    path: `${PROJECT}/src/main.rs`,
+                    op: "update",
+                    added: 2,
+                    removed: 1,
+                  },
+                ],
+                added: 2,
+                removed: 1,
+              },
+            }),
+            call("agy-write-trunc", "write", {
+              rawName: "write_file",
+              title: `${PROJECT}/src/big.rs`,
+              inputPreview: truncatedWriteInput.slice(0, 400),
+              inputTotalLen: truncatedWriteInput.length,
+              diff: {
+                files: [
+                  {
+                    path: `${PROJECT}/src/big.rs`,
+                    op: "add",
+                    added: 40,
+                    removed: 0,
+                  },
+                ],
+                added: 40,
+                removed: 0,
+              },
+            }),
+            call("agy-cmd", "shell", {
+              rawName: "run_command",
+              title: "export FOO=1…",
+              inputPreview: multiCmdInput,
+              inputTotalLen: multiCmdInput.length,
+            }),
+            call("agy-task", "shell", {
+              rawName: "manage_task",
+              title: "conv-1/task-8",
+              detail: "status",
+              inputPreview: taskInput,
+              inputTotalLen: taskInput.length,
+            }),
+          ],
+          { turnId: "t1" },
+        ),
+        msg(
+          "tool",
+          [
+            result("agy-edit"),
+            result("agy-write-trunc"),
+            result("agy-cmd"),
+            result("agy-task"),
+          ],
+          { turnId: "t1" },
+        ),
+      ],
+      {},
+      { expandAll: true },
+    );
 
     // 1. ReplacementChunks 还原出改动内容
     fireEvent.click(stepButton(/修改 src\/main\.rs/));

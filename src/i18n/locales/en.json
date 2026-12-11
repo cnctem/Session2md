@@ -1077,7 +1077,6 @@
       "expandTimeline": "Expand steps",
       "collapseTimeline": "Collapse steps",
       "expandAllTimelines": "Expand all steps",
-      "moreFailures": "{{count}} more failed",
       "stepExpand": "Show details for {{title}}",
       "stepCollapse": "Hide",
       "status": {

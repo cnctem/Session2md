@@ -24,7 +24,7 @@ export type Translate = (
 
 // ─── 状态 ─────────────────────────────────────────────────────────────────
 
-/** 失败类状态：失败与中断都要常显（规则 2） */
+/** 失败类状态：失败与中断都算失败（用于状态、摘要与合并排除） */
 export const isFailureStatus = (status: ToolStatus) =>
   status === "error" || status === "interrupted";
 
@@ -51,7 +51,7 @@ const mergeKeyOf = (step: TimelineStep, style: AgentReaderStyle): string => {
 /**
  * 按风格配置合并连续步骤：Codex 连续成功的 read/search → Explored；
  * Claude 连续成功的同一 MCP 服务器调用 → Called X N times。
- * 只合并成功的步骤（失败要单独常显），且至少 2 步才合并。
+ * 只合并成功的步骤（失败不参与合并），且至少 2 步才合并。
  */
 export const mergeSteps = (
   steps: TimelineStep[],

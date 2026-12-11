@@ -19,7 +19,6 @@ export const READER_DEFAULTS: Record<string, string> = {
   expandTimeline: "展开执行过程",
   collapseTimeline: "收起执行过程",
   expandAllTimelines: "展开全部过程",
-  moreFailures: "还有 {{count}} 个失败",
   stepExpand: "展开 {{title}} 的详情",
   stepCollapse: "收起",
   "status.success": "成功",

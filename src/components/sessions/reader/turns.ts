@@ -11,12 +11,7 @@ import type {
 } from "@/types";
 import { countMatches } from "../utils";
 import { AGENT_READER_STYLES, type AgentReaderStyle } from "./agentStyles";
-import {
-  isFailureStep,
-  mergeSteps,
-  summarizeTurn,
-  type TurnSummary,
-} from "./toolSummary";
+import { mergeSteps, summarizeTurn, type TurnSummary } from "./toolSummary";
 
 /**
  * 会话阅读页的 turn 结构与虚拟列表行模型。
@@ -844,10 +839,6 @@ export const findMatchPositionForMessage = (
 
 // ─── 行模型 ───────────────────────────────────────────────────────────────
 
-/** 失败步骤在折叠态下最多常显几条（规则 2） */
-export const MAX_PINNED_FAILURES = 5;
-/** 失败步骤自动展开时的输出预览行数（规则 2） */
-export const FAILURE_PREVIEW_LINES = 6;
 /** 步骤展开时的输出预览行数（规则 6） */
 export const STEP_PREVIEW_LINES = 12;
 
@@ -868,8 +859,6 @@ export type ReaderRow =
       turn: number;
       summary: TurnSummary;
       expanded: boolean;
-      /** 折叠态下超过 MAX_PINNED_FAILURES 没列出的失败步骤数 */
-      hiddenFailures: number;
     }
   | {
       kind: "step";
@@ -880,10 +869,8 @@ export type ReaderRow =
       depth: 0 | 1;
       /** 详情是否展开 */
       expanded: boolean;
-      /** 输出预览行数（失败自动展开 6，其余 12） */
+      /** 输出预览行数（步骤展开时 12 行） */
       previewLines: number;
-      /** 折叠态下因失败常显 */
-      pinned: boolean;
     }
   | {
       kind: "final";
@@ -928,8 +915,8 @@ export const isChangeStep = (step: TimelineStep): step is ToolStep =>
     Boolean(step.call?.diff));
 
 /**
- * 轮的执行过程是否展开（规则 3、4）：手动切换优先；否则「展开全部」、中断、
- * 无最终回复、查找命中在步骤内时自动展开；最后一轮不特殊处理（决策 D5）。
+ * 轮的执行过程是否展开（规则 3、4）：手动切换优先；否则「展开全部」或
+ * 查找命中在步骤内时自动展开；最后一轮不特殊处理（决策 D5）。
  */
 export const isTimelineExpanded = (
   turn: SessionTurn,
@@ -937,8 +924,6 @@ export const isTimelineExpanded = (
 ): boolean =>
   options.turnOverrides?.get(turn.key) ??
   (Boolean(options.expandAll) ||
-    turn.aborted ||
-    !turn.final ||
     Boolean(options.search?.turnKeys.has(turn.key)));
 
 const stepRows = (
@@ -946,16 +931,10 @@ const stepRows = (
   step: TimelineStep,
   options: FlattenOptions,
   depth: 0 | 1,
-  pinned: boolean,
 ): ReaderRow[] => {
   const override = options.stepOverrides?.get(step.id);
-  const failure = isFailureStep(step);
   const searchHit = Boolean(options.search?.stepIds.has(step.id));
-  const expanded = override ?? (failure || searchHit);
-  const basePreviewLines =
-    failure && override === undefined
-      ? FAILURE_PREVIEW_LINES
-      : STEP_PREVIEW_LINES;
+  const expanded = override ?? searchHit;
   const rows: ReaderRow[] = [
     {
       kind: "step",
@@ -964,19 +943,18 @@ const stepRows = (
       step,
       depth,
       expanded,
-      // 查找命中在默认可见行之外（如失败步骤只露 6 行）：整段预览都展开，否则命中看不见
+      // 查找命中在默认可见行之外：整段预览都展开，否则命中看不见
       previewLines:
         searchHit &&
         options.search &&
-        previewTailHasQuery(step, basePreviewLines, options.search.query)
+        previewTailHasQuery(step, STEP_PREVIEW_LINES, options.search.query)
           ? Number.MAX_SAFE_INTEGER
-          : basePreviewLines,
-      pinned,
+          : STEP_PREVIEW_LINES,
     },
   ];
   if (step.kind === "merged" && expanded) {
     step.children.forEach((child) =>
-      rows.push(...stepRows(turn, child, options, 1, false)),
+      rows.push(...stepRows(turn, child, options, 1)),
     );
   }
   return rows;
@@ -1060,17 +1038,15 @@ const timelineRows = (
   if (steps.length === 0) {
     return turn.chapters.map((chapter) => chapterRow(turn, chapter));
   }
-  // 规则 5：只有 1 步且没失败，不要摘要行
-  if (steps.length === 1 && !isFailureStep(steps[0])) {
+  // 规则 5：只有 1 步时不要摘要行
+  if (steps.length === 1) {
     return [
       ...chapterRowsBefore(turn, steps[0].id),
-      ...stepRows(turn, steps[0], options, 0, false),
+      ...stepRows(turn, steps[0], options, 0),
       ...chapterRowsBefore(turn),
     ];
   }
   const expanded = isTimelineExpanded(turn, options);
-  const failures = steps.filter(isFailureStep);
-  const pinned = expanded ? [] : failures.slice(0, MAX_PINNED_FAILURES);
   const rows: ReaderRow[] = [
     ...(expanded
       ? []
@@ -1081,14 +1057,15 @@ const timelineRows = (
       turn: turn.index,
       summary: summarizeTurn(turn),
       expanded,
-      hiddenFailures: expanded ? 0 : failures.length - pinned.length,
     },
   ];
-  (expanded ? steps : pinned).forEach((step) => {
-    if (expanded) rows.push(...chapterRowsBefore(turn, step.id));
-    rows.push(...stepRows(turn, step, options, 0, !expanded));
-  });
-  if (expanded) rows.push(...chapterRowsBefore(turn));
+  if (expanded) {
+    steps.forEach((step) => {
+      rows.push(...chapterRowsBefore(turn, step.id));
+      rows.push(...stepRows(turn, step, options, 0));
+    });
+    rows.push(...chapterRowsBefore(turn));
+  }
   return rows;
 };
 
@@ -1105,9 +1082,7 @@ const turnRows = (turn: SessionTurn, options: FlattenOptions): ReaderRow[] => {
     const changes = turn.steps.filter(isChangeStep);
     if (changes.length === 0) return rows;
     if (turn.question) rows.push(questionRow(turn, turn.question, options));
-    changes.forEach((step) =>
-      rows.push(...stepRows(turn, step, options, 0, false)),
-    );
+    changes.forEach((step) => rows.push(...stepRows(turn, step, options, 0)));
     return rows;
   }
 

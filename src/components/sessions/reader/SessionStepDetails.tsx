@@ -338,15 +338,16 @@ const DiffSection = ({ call }: { call: ToolCallBlock }) => {
 export interface SessionStepDetailsProps {
   step: ToolStep;
   style: AgentReaderStyle;
-  /** 输出预览行数（失败自动展开 6，其余 12） */
+  /** 输出预览行数（步骤展开时 12 行） */
   previewLines: number;
   id: string;
   label: string;
 }
 
 /**
- * 步骤展开区（规则 6、7）：参数（失败时展开，成功时折叠在「参数」下；shell 显示完整命令）、
- * 改动、输出预览 + 显示全部、结果图片、落盘路径。结果引出符随风格：tree / box / none。
+ * 步骤展开区（规则 6、7）：参数（没有结果或命令被截断时展开；成功有结果时折叠在「参数」下；
+ * shell 显示完整命令）、改动、输出预览 + 显示全部、结果图片、落盘路径。结果引出符随风格：
+ * tree / box / none。
  */
 export const SessionStepDetails = memo(function SessionStepDetails({
   step,
@@ -424,7 +425,7 @@ export const SessionStepDetails = memo(function SessionStepDetails({
         <Section
           label={rt("params")}
           collapsible
-          defaultOpen={failure || !result || shellTruncated}
+          defaultOpen={!result || shellTruncated}
         >
           <BlockText
             preview={call.inputPreview}

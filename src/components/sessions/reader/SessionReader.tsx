@@ -43,7 +43,6 @@ import { SessionQuestion } from "./SessionQuestion";
 import { SessionReaderToolbar } from "./SessionReaderToolbar";
 import { SessionStep } from "./SessionStep";
 import { SessionTimeline } from "./SessionTimeline";
-import { isFailureStep } from "./toolSummary";
 import {
   buildTurnIndex,
   buildTurns,
@@ -98,9 +97,7 @@ const AGENT_ROW_KINDS: ReadonlySet<ReaderRow["kind"]> = new Set([
   "injected",
 ]);
 
-const hasTimelineRow = (turn: SessionTurn) =>
-  turn.steps.length > 1 ||
-  (turn.steps.length === 1 && isFailureStep(turn.steps[0]));
+const hasTimelineRow = (turn: SessionTurn) => turn.steps.length > 1;
 
 /** 第 n 处命中（从 1 计）落在哪个 SearchMatch 上 */
 const matchAt = (matches: SearchMatch[], position: number) => {
@@ -583,7 +580,6 @@ export function SessionReader({
               summary={row.summary}
               stepTotal={turn.steps.length}
               expanded={row.expanded}
-              hiddenFailures={row.hiddenFailures}
               noFinal={!turn.final && !turn.aborted}
               onToggle={toggleTurn}
               onCopyTurn={copyTurn}

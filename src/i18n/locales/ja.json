@@ -1077,7 +1077,6 @@
       "expandTimeline": "実行過程を展開",
       "collapseTimeline": "実行過程を折りたたむ",
       "expandAllTimelines": "すべての実行過程を展開",
-      "moreFailures": "ほかに {{count}} 件失敗",
       "stepExpand": "{{title}} の詳細を表示",
       "stepCollapse": "閉じる",
       "status": {

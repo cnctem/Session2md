@@ -10,7 +10,6 @@ import {
   chapterRowKey,
   effectiveBlocks,
   estimateRowHeight,
-  FAILURE_PREVIEW_LINES,
   findMatchPositionForMessage,
   findMatchRowIndex,
   findSearchHits,
@@ -20,7 +19,6 @@ import {
   isChapterCall,
   isTimelineExpanded,
   LEGACY_CALL_PREFIX,
-  MAX_PINNED_FAILURES,
   STEP_PREVIEW_LINES,
   stepSearchText,
   type ReaderRow,
@@ -706,53 +704,54 @@ describe("flattenRows · 折叠规则 §6.5", () => {
     ];
   };
 
-  it("规则 1/2：有最终回复的多步轮折叠成摘要行，失败步骤常显并预展开 6 行", () => {
+  it("规则 1：有最终回复的多步轮折叠成摘要行，失败步骤也不再常显", () => {
     const rows = flattenRows(turnsOf("claude"));
-    expect(rowKinds(rows).slice(0, 5)).toEqual([
+    expect(rowKinds(rows).slice(0, 4)).toEqual([
       "question",
       "timeline",
-      "step",
       "final",
       "event",
     ]);
-    expect(rows[1]).toMatchObject({ expanded: false, hiddenFailures: 0 });
-    expect(stepRow(rows, 2)).toMatchObject({
-      pinned: true,
-      expanded: true,
-      previewLines: FAILURE_PREVIEW_LINES,
-    });
+    expect(rows[1]).toMatchObject({ expanded: false });
+    expect(rows.filter((row) => row.kind === "step")).toHaveLength(0);
   });
 
-  it("规则 2：超过 5 个失败只列前 5 个", () => {
+  it("折叠态下失败步骤不随执行过程展开；展开后统一按步骤默认收起", () => {
     const rows = flattenRows(buildTurns(failing(7)));
-    expect(rows[1]).toMatchObject({ kind: "timeline", hiddenFailures: 2 });
-    expect(rows.filter((row) => row.kind === "step")).toHaveLength(
-      MAX_PINNED_FAILURES,
+    expect(rows[1]).toMatchObject({ kind: "timeline", expanded: false });
+    expect(rows.filter((row) => row.kind === "step")).toHaveLength(0);
+
+    const expandedRows = flattenRows(buildTurns(failing(7)), {
+      expandAll: true,
+    });
+    const steps = expandedRows.filter((row) => row.kind === "step");
+    expect(steps).toHaveLength(7);
+    expect(steps.every((row) => row.kind === "step" && !row.expanded)).toBe(
+      true,
     );
   });
 
-  it("规则 3：中断 / 无最终回复自动展开；展开全部；查找命中；手动收起优先", () => {
+  it("规则 3：中断 / 无最终回复同样默认折叠；展开全部；查找命中；手动切换优先", () => {
     const turns = turnsOf("claude");
     const aborted = turns[2];
-    expect(isTimelineExpanded(aborted)).toBe(true);
+    expect(isTimelineExpanded(aborted)).toBe(false);
     expect(isTimelineExpanded(turns[0])).toBe(false);
     expect(isTimelineExpanded(turns[0], { expandAll: true })).toBe(true);
     expect(
       isTimelineExpanded(turns[0], {
-        turnOverrides: new Map([["t3", false]]),
         search: findSearchHits(turns, "Cargo.toml"),
       }),
     ).toBe(true);
     expect(
-      isTimelineExpanded(aborted, { turnOverrides: new Map([["t3", false]]) }),
+      isTimelineExpanded(aborted, { turnOverrides: new Map([["t3", true]]) }),
+    ).toBe(true);
+    expect(
+      isTimelineExpanded(turns[0], { turnOverrides: new Map([["t1", false]]) }),
     ).toBe(false);
 
     const rows = flattenRows(turns, { expandAll: true });
     const t1Steps = rows.filter((row) => row.kind === "step" && row.turn === 0);
     expect(t1Steps).toHaveLength(turns[0].steps.length);
-    expect(t1Steps.every((row) => row.kind === "step" && !row.pinned)).toBe(
-      true,
-    );
   });
 
   it("规则 4：最后一轮有回复时同样默认折叠（D5）", () => {
@@ -767,7 +766,7 @@ describe("flattenRows · 折叠规则 §6.5", () => {
     ]);
   });
 
-  it("规则 5：只有 1 步且成功不出摘要行；1 步失败仍出摘要行", () => {
+  it("规则 5：只有 1 步时（无论成功失败）都不出摘要行", () => {
     const one = buildTurns([
       msg("user", [text("q")]),
       msg("assistant", [call("a")]),
@@ -777,16 +776,16 @@ describe("flattenRows · 折叠规则 §6.5", () => {
     expect(rowKinds(flattenRows(one))).toEqual(["question", "step", "final"]);
     expect(rowKinds(flattenRows(buildTurns(failing(1))))).toEqual([
       "question",
-      "timeline",
       "step",
       "final",
     ]);
   });
 
-  it("步骤展开：手动覆盖优先，失败手动展开给 12 行；查找命中自动展开", () => {
+  it("步骤展开：手动覆盖优先；失败步骤与成功步骤一样默认收起；查找命中自动展开", () => {
     const turns = buildTurns(failing(2));
     const [first, second] = turns[0].steps;
     const rows = flattenRows(turns, {
+      expandAll: true,
       stepOverrides: new Map([
         [first.id, false],
         [second.id, true],
@@ -808,7 +807,7 @@ describe("flattenRows · 折叠规则 §6.5", () => {
       (row) =>
         row.kind === "step" && row.step.id === search!.matches[0].targetId,
     );
-    expect(hit).toMatchObject({ expanded: true, pinned: false });
+    expect(hit).toMatchObject({ expanded: true });
   });
 
   it("规则 9：合并步骤展开后列出子步骤（depth 1）", () => {
@@ -822,7 +821,7 @@ describe("flattenRows · 折叠规则 §6.5", () => {
     );
     const merged = turns[0].steps[0];
     expect(merged.kind).toBe("merged");
-    const collapsed = flattenRows(turns);
+    const collapsed = flattenRows(turns, { expandAll: true });
     expect(rowKinds(collapsed)).toEqual([
       "question",
       "timeline",
@@ -830,6 +829,7 @@ describe("flattenRows · 折叠规则 §6.5", () => {
       "step",
     ]);
     const expanded = flattenRows(turns, {
+      expandAll: true,
       stepOverrides: new Map([[merged.id, true]]),
     });
     expect(
@@ -940,7 +940,7 @@ describe("行定位与行高", () => {
       msg("assistant", [call("b")]),
     ]);
     const eventHits = findSearchHits(eventTurns, "hello")!;
-    const eventRows = flattenRows(eventTurns);
+    const eventRows = flattenRows(eventTurns, { expandAll: true });
     expect(
       eventRows[findMatchRowIndex(eventRows, eventHits.matches[0])],
     ).toMatchObject({
@@ -950,7 +950,7 @@ describe("行定位与行高", () => {
   });
 
   it("estimateRowHeight", () => {
-    expect(rows.map(estimateRowHeight).slice(0, 4)).toEqual([96, 36, 32, 160]);
+    expect(rows.map(estimateRowHeight).slice(0, 4)).toEqual([96, 36, 160, 28]);
     expect(estimateRowHeight({ kind: "turn_divider", key: "k", turn: 0 })).toBe(
       17,
     );
@@ -958,11 +958,11 @@ describe("行定位与行高", () => {
 });
 
 describe("查找命中在预览可见行之外", () => {
-  // 失败步骤默认只露 FAILURE_PREVIEW_LINES 行；命中在后面的行时整段预览都要展开，
+  // 步骤展开时预览 12 行；命中在后面的行时整段预览都要展开，
   // 否则查找计数里有、界面上看不见（对应旧阅读页 v7 的同类修复）
-  const lines = Array.from({ length: 10 }, (_, i) => `line ${i + 1}`);
+  const lines = Array.from({ length: 20 }, (_, i) => `line ${i + 1}`);
   lines[1] = "early HIT here";
-  lines[8] = "late TAIL here";
+  lines[18] = "late TAIL here";
   const failedTurn = () =>
     buildTurns(
       [
@@ -990,7 +990,7 @@ describe("查找命中在预览可见行之外", () => {
   it("命中在可见行内：保持默认预览行数", () => {
     const row = failedStepRow("hit");
     expect(row.expanded).toBe(true);
-    expect(row.previewLines).toBe(FAILURE_PREVIEW_LINES);
+    expect(row.previewLines).toBe(STEP_PREVIEW_LINES);
   });
 
   it("命中在可见行之后：整段预览展开", () => {
@@ -999,11 +999,12 @@ describe("查找命中在预览可见行之外", () => {
     expect(row.previewLines).toBeGreaterThan(lines.length);
   });
 
-  it("没有查找时不受影响", () => {
+  it("没有查找时：步骤默认收起，预览行数不受影响", () => {
     const turns = failedTurn();
     const row = flattenRows(turns).find((r) => r.kind === "step");
     if (!row || row.kind !== "step") throw new Error("no step row");
-    expect(row.previewLines).toBe(FAILURE_PREVIEW_LINES);
+    expect(row.expanded).toBe(false);
+    expect(row.previewLines).toBe(STEP_PREVIEW_LINES);
   });
 });
 
