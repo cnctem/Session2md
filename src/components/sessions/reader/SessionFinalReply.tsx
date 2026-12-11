@@ -1,4 +1,4 @@
-import { memo, useCallback, useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { Copy } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
@@ -19,7 +19,7 @@ import {
   CollapseToggle,
   rowIconButton,
 } from "./SessionQuestion";
-import { SessionImage, SessionImageGrid } from "./SessionImage";
+import { SessionImageGrid } from "./SessionImage";
 import {
   createCollapsedMarkdownPreview,
   hasHighlightableMarkdownMatch,
@@ -88,23 +88,6 @@ export const SessionFinalReply = memo(function SessionFinalReply({
     return rawSnippets(text, query);
   }, [projectDir, searchQuery, text]);
 
-  const renderLocalImage = useCallback(
-    (path: string, alt: string) => (
-      <SessionImage
-        image={{
-          source: { kind: "local_file", path },
-          mediaType: "",
-          size: 0,
-          alt,
-        }}
-        alt={alt || path}
-        variant="result"
-        className="my-1"
-      />
-    ),
-    [],
-  );
-
   const cost = style.showStepCost ? final.cost : undefined;
 
   return (
@@ -139,7 +122,6 @@ export const SessionFinalReply = memo(function SessionFinalReply({
             content={shown}
             searchQuery={searchQuery}
             projectDir={projectDir}
-            renderLocalImage={renderLocalImage}
           />
         )}
         {long && !forceExpanded && (

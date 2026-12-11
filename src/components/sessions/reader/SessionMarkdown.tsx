@@ -18,7 +18,8 @@ import { showLocalFileErrorToast } from "@/lib/markdown/localFileErrors";
 import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 import { highlightText } from "../utils";
-import { fileUrlToPath, PathChip, shortenPath } from "./PathChip";
+import { MarkdownImage } from "../MarkdownImage";
+import { fileUrlToPath, shortenPath } from "./PathChip";
 import {
   SESSION_INLINE_CODE_CLASS,
   SessionCodeBlock,
@@ -26,7 +27,8 @@ import {
 
 // 底本：farion1231/cc-switch#6332 的 src/components/sessions/SessionMarkdown.tsx。
 // 迁入阅读页后改为 v7 token、外链走 open_external、本地路径按普通链接渲染
-// （点击走 open_local_path，相对路径以会话目录为基准），并加了超长内容的纯文本退化。
+// （点击走 open_local_path，相对路径以会话目录为基准），本地图片沿用同步前的
+// MarkdownImage（read_local_image，支持绝对/相对/~/file 路径），并加了超长内容的纯文本退化。
 
 type MarkdownNode = ReturnType<typeof markdownLanguage.parser.parse>["topNode"];
 
@@ -44,8 +46,6 @@ export interface SessionMarkdownProps {
   onOpenLink?: (url: string) => void;
   /** 远程图片是否直接加载；默认 false，需用户点击后才发请求 */
   autoLoadRemoteImages?: boolean;
-  /** 本地图片（`![](/abs/path.png)`）的渲染；不传时显示为路径 chip */
-  renderLocalImage?: (path: string, alt: string) => ReactNode;
   className?: string;
 }
 
@@ -189,7 +189,8 @@ type ImageTarget =
 const resolveImageTargetValue = (value: string): ImageTarget | null => {
   const src = safeRemoteImageUrl(value);
   if (src) return { kind: "remote", src };
-  const path = localPathTarget(value);
+  // 相对路径交给 `read_local_image` 按会话目录解析，和同步前的 MarkdownImage 一致。
+  const path = localPathTarget(value, true);
   return path ? { kind: "path", path } : null;
 };
 
@@ -611,7 +612,6 @@ export const openSessionLink = async (url: string) => {
 interface MarkdownActions {
   openLink: (url: string) => void;
   autoLoadRemoteImages: boolean;
-  renderLocalImage?: (path: string, alt: string) => ReactNode;
 }
 
 const defaultOpenLink = (url: string) => {
@@ -703,27 +703,22 @@ const LocalPathLink = ({ path, baseDir, children }: LocalPathLinkProps) => {
   );
 };
 
-const MarkdownPathChip = (props: {
-  path: string;
-  projectDir?: string;
-  label?: ReactNode;
-  searchQuery?: string;
-}) => <PathChip {...props} />;
-
-/** 本地图片：调用方提供渲染器（阅读页用 SessionImage）时显示图片，否则退回路径 chip */
+/**
+ * 本地图片：走同步前的 `MarkdownImage`（`read_local_image`），和旧阅读页一致。
+ * 该命令支持绝对路径、`file://`、`~/` 和相对会话目录的路径，不受会话项目目录白名单限制。
+ */
 const MarkdownLocalImage = (props: {
   path: string;
   alt: string;
   projectDir?: string;
-  searchQuery?: string;
 }) => {
-  const { renderLocalImage } = useContext(MarkdownActionsContext);
-  if (renderLocalImage) return <>{renderLocalImage(props.path, props.alt)}</>;
+  const { openLink } = useContext(MarkdownActionsContext);
   return (
-    <MarkdownPathChip
-      path={props.path}
-      projectDir={props.projectDir}
-      searchQuery={props.searchQuery}
+    <MarkdownImage
+      src={props.path}
+      alt={props.alt}
+      baseDir={props.projectDir}
+      onOpenLink={openLink}
     />
   );
 };
@@ -921,7 +916,6 @@ const renderImage = (
         path={target.path}
         alt={getLinkLabelSource(node, source)}
         projectDir={ctx.projectDir}
-        searchQuery={ctx.searchQuery}
       />
     );
   }
@@ -1156,16 +1150,14 @@ export const SessionMarkdown = memo(function SessionMarkdown({
   variant = "body",
   onOpenLink,
   autoLoadRemoteImages = false,
-  renderLocalImage,
   className,
 }: SessionMarkdownProps) {
   const actions = useMemo<MarkdownActions>(
     () => ({
       openLink: onOpenLink ?? defaultOpenLink,
       autoLoadRemoteImages,
-      renderLocalImage,
     }),
-    [autoLoadRemoteImages, onOpenLink, renderLocalImage],
+    [autoLoadRemoteImages, onOpenLink],
   );
 
   if (content.length > MARKDOWN_PARSE_LIMIT) {

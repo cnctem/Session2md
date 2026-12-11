@@ -14,6 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildInputDiff } from "@/components/sessions/reader/SessionDiff";
 import { SessionReader } from "@/components/sessions/reader/SessionReader";
 import type { ReaderFilter } from "@/components/sessions/reader/turns";
+import { clearMarkdownImageCache } from "@/components/sessions/MarkdownImage";
 import { localFilesApi } from "@/lib/api/localFiles";
 import { sessionsApi } from "@/lib/api/sessions";
 import {
@@ -106,6 +107,7 @@ describe("SessionReader", () => {
     onCopy.mockReset();
     window.localStorage.clear();
     clearSessionImageCache();
+    clearMarkdownImageCache();
     // jsdom 没有 IntersectionObserver，图片会直接加载；统一给个假图
     URL.createObjectURL = vi.fn(() => "blob:mock-image");
     URL.revokeObjectURL = vi.fn();
@@ -870,6 +872,68 @@ describe("SessionReader", () => {
     await waitFor(() =>
       expect(openPath).toHaveBeenCalledWith("src/main.rs", PROJECT),
     );
+  });
+
+  it("Markdown 本地图片走 read_local_image 渲染，不回退路径胶囊", async () => {
+    const readImage = vi
+      .spyOn(localFilesApi, "readImage")
+      .mockImplementation(async (path) => ({
+        path,
+        mime: "image/png",
+        dataUrl: "data:image/png;base64,iVBORw0KGgo=",
+      }));
+    renderReader("claude", [
+      msg("user", [text("看截图")], { turnId: "t1" }),
+      msg(
+        "assistant",
+        [
+          text(
+            "![紧凑 240px](/tmp/compact-240d.png)\n\n![相对路径](images/compact.png)\n\n![家目录](~/Pictures/home.png)",
+          ),
+        ],
+        { turnId: "t1" },
+      ),
+    ]);
+
+    expect(
+      await within(conversation()).findByRole("img", { name: "紧凑 240px" }),
+    ).toHaveAttribute("src", "data:image/png;base64,iVBORw0KGgo=");
+    expect(
+      await within(conversation()).findByRole("img", { name: "相对路径" }),
+    ).toBeInTheDocument();
+    expect(
+      await within(conversation()).findByRole("img", { name: "家目录" }),
+    ).toBeInTheDocument();
+    expect(readImage).toHaveBeenCalledWith("/tmp/compact-240d.png", PROJECT);
+    expect(readImage).toHaveBeenCalledWith("images/compact.png", PROJECT);
+    expect(readImage).toHaveBeenCalledWith("~/Pictures/home.png", PROJECT);
+    expect(conversation().querySelector("[data-path-chip]")).toBeNull();
+  });
+
+  it("过程说明里的 Markdown 本地图片也会渲染", async () => {
+    const readImage = vi.spyOn(localFilesApi, "readImage").mockResolvedValue({
+      path: "/tmp/note.png",
+      mime: "image/png",
+      dataUrl: "data:image/png;base64,iVBORw0KGgo=",
+    });
+    renderReader(
+      "claude",
+      [
+        msg("user", [text("跑一下")], { turnId: "t1" }),
+        msg("assistant", [text("中间说明\n\n![note-shot](/tmp/note.png)")], {
+          turnId: "t1",
+        }),
+        msg("assistant", [text("最终回复")], { turnId: "t1" }),
+      ],
+      {},
+      { expandAll: true },
+    );
+
+    expect(
+      await within(conversation()).findByRole("img", { name: "note-shot" }),
+    ).toBeInTheDocument();
+    expect(readImage).toHaveBeenCalledWith("/tmp/note.png", PROJECT);
+    expect(conversation().querySelector("[data-path-chip]")).toBeNull();
   });
 
   it("流式加载中先显示已到的轮次与进度", () => {
