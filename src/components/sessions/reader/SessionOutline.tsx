@@ -24,13 +24,134 @@ const toSnippet = (text: string) =>
     .trim()
     .slice(0, SNIPPET_CHARS);
 
-interface OutlineEntry {
+export interface SessionOutlineQuestionProps {
   turn: SessionTurn;
-  question?: string;
-  reply?: string;
-  steps: number;
-  failed: boolean;
+  active: boolean;
+  onJump: (turn: SessionTurn) => void;
+  /** 悬浮面板里空间更宽，气泡也可以放宽一些 */
+  wide?: boolean;
+  /** 悬浮面板里省略「你 · 时间」小字行 */
+  hideMeta?: boolean;
 }
+
+/**
+ * 「你的提问」条目：靠右的小气泡，和正文提问同色。
+ * 侧栏目录和紧凑布局的悬浮面板共用，保证两处视觉一致。
+ */
+export const SessionOutlineQuestion = memo(function SessionOutlineQuestion({
+  turn,
+  active,
+  onJump,
+  wide = false,
+  hideMeta = false,
+}: SessionOutlineQuestionProps) {
+  const { t } = useTranslation();
+  const rt = useReaderT();
+  const question = turn.question;
+  if (!question) return null;
+  const text = toSnippet(question.text);
+
+  return (
+    <button
+      type="button"
+      onClick={() => onJump(turn)}
+      aria-current={active ? "true" : undefined}
+      className="group/outline flex min-w-0 flex-col items-end gap-0.5 self-end rounded-control text-end focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    >
+      {!hideMeta && (
+        <span className="text-[11px] tabular-nums text-fg-3">
+          {t("sessionManager.you", { defaultValue: "你" })}
+          {question.ts ? ` · ${formatMessageTime(question.ts)}` : ""}
+        </span>
+      )}
+      {/* 人的输入：靠右的小气泡，和正文提问同色 */}
+      <span
+        className={cn(
+          "line-clamp-2 break-words rounded-[10px] rounded-se-[3px] px-2 py-1 text-start text-caption text-fg-1 transition-[filter] group-hover/outline:brightness-110",
+          wide ? "max-w-[240px]" : "max-w-[200px]",
+        )}
+        style={{
+          background:
+            "color-mix(in srgb, var(--reader-accent) 14%, var(--bg-subtle))",
+        }}
+      >
+        {text || rt("outlineEmptyQuestion")}
+      </span>
+    </button>
+  );
+});
+
+export interface SessionOutlineReplyProps {
+  turn: SessionTurn;
+  onJump: (turn: SessionTurn) => void;
+  /** 悬浮面板里省略「N 步 / 失败」小字行 */
+  hideMeta?: boolean;
+  /** 悬浮面板里不显示 Agent 头像 */
+  hideAvatar?: boolean;
+  /** 没有可显示的回复时整条不渲染 */
+  hideEmpty?: boolean;
+}
+
+/**
+ * 「Agent 的回复」条目：靠左，带 Agent 头像，正文不加底色。
+ * 侧栏目录和紧凑布局的悬浮面板共用，保证两处视觉一致。
+ */
+export const SessionOutlineReply = memo(function SessionOutlineReply({
+  turn,
+  onJump,
+  hideMeta = false,
+  hideAvatar = false,
+  hideEmpty = false,
+}: SessionOutlineReplyProps) {
+  const rt = useReaderT();
+  const reply = turn.final ? toSnippet(turn.final.text) : undefined;
+  const steps = turn.steps.length;
+  const failed = turn.aborted || turn.steps.some(isFailureStep);
+
+  // 悬浮面板只展示真实回复；没有回复（含只有过程/中断）就整条不显示
+  if (hideEmpty && !reply) return null;
+
+  return (
+    <button
+      type="button"
+      onClick={() => onJump(turn)}
+      className="group/outline flex min-w-0 items-start gap-1.5 rounded-control text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    >
+      {!hideAvatar && (
+        <span className="mt-0.5 origin-top-left scale-[0.72]">
+          <SessionAgentAvatar />
+        </span>
+      )}
+      <span
+        className={cn(
+          "flex min-w-0 flex-1 flex-col gap-0.5",
+          !hideAvatar && "-ms-1.5",
+        )}
+      >
+        {!hideMeta && (
+          <span className="flex items-center gap-1 text-[11px] tabular-nums text-fg-3">
+            {steps > 0 && rt("outlineSteps", { count: steps })}
+            {failed && (
+              <span
+                aria-label={rt("outlineFailed")}
+                className="h-1.5 w-1.5 rounded-full bg-danger"
+              />
+            )}
+          </span>
+        )}
+        <span
+          className={cn(
+            "line-clamp-2 break-words text-caption transition-colors group-hover/outline:text-fg-1",
+            reply ? "text-fg-2" : "italic text-fg-3",
+          )}
+        >
+          {reply ||
+            (turn.aborted ? rt("outlineAborted") : rt("outlineNoReply"))}
+        </span>
+      </span>
+    </button>
+  );
+});
 
 export interface SessionOutlineProps {
   turns: SessionTurn[];
@@ -53,29 +174,20 @@ export const SessionOutline = memo(function SessionOutline({
   onJumpReply,
   onJumpChapter,
 }: SessionOutlineProps) {
-  const { t } = useTranslation();
   const rt = useReaderT();
   const listRef = useRef<HTMLOListElement>(null);
 
-  const entries = useMemo<OutlineEntry[]>(
+  const entries = useMemo<SessionTurn[]>(
     () =>
-      turns
+      turns.filter(
         // 只有事件（模型切换、压缩等）、没有提问也没有 Agent 输出的轮不进目录
-        .filter(
-          (turn) =>
-            turn.question ||
-            turn.final ||
-            turn.steps.length > 0 ||
-            turn.chapters.length > 0 ||
-            turn.aborted,
-        )
-        .map((turn) => ({
-          turn,
-          question: turn.question ? toSnippet(turn.question.text) : undefined,
-          reply: turn.final ? toSnippet(turn.final.text) : undefined,
-          steps: turn.steps.length,
-          failed: turn.aborted || turn.steps.some(isFailureStep),
-        })),
+        (turn) =>
+          turn.question ||
+          turn.final ||
+          turn.steps.length > 0 ||
+          turn.chapters.length > 0 ||
+          turn.aborted,
+      ),
     [turns],
   );
 
@@ -110,12 +222,12 @@ export const SessionOutline = memo(function SessionOutline({
         ref={listRef}
         className="m-0 min-h-0 flex-1 list-none overflow-y-auto scroll-stable overscroll-contain px-2 pb-4"
       >
-        {entries.map((entry) => {
-          const active = entry.turn.index === activeTurn;
+        {entries.map((turn) => {
+          const active = turn.index === activeTurn;
           return (
             <li
-              key={entry.turn.key}
-              data-outline-turn={entry.turn.index}
+              key={turn.key}
+              data-outline-turn={turn.index}
               className={cn(
                 "relative mb-1 flex flex-col gap-1 rounded-panel px-1.5 py-1.5 transition-colors",
                 active && "bg-subtle",
@@ -128,11 +240,11 @@ export const SessionOutline = memo(function SessionOutline({
                 />
               )}
 
-              {entry.turn.chapters.map((chapter) => (
+              {turn.chapters.map((chapter) => (
                 <button
                   key={chapter.id}
                   type="button"
-                  onClick={() => onJumpChapter(entry.turn, chapter)}
+                  onClick={() => onJumpChapter(turn, chapter)}
                   title={chapter.summary}
                   className="group/outline flex min-w-0 items-center gap-1.5 rounded-control py-0.5 text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
@@ -148,65 +260,13 @@ export const SessionOutline = memo(function SessionOutline({
                 </button>
               ))}
 
-              {entry.question !== undefined && (
-                <button
-                  type="button"
-                  onClick={() => onJumpQuestion(entry.turn)}
-                  aria-current={active ? "true" : undefined}
-                  className="group/outline flex min-w-0 flex-col items-end gap-0.5 self-end rounded-control text-end focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  <span className="text-[11px] tabular-nums text-fg-3">
-                    {t("sessionManager.you", { defaultValue: "你" })}
-                    {entry.turn.question?.ts
-                      ? ` · ${formatMessageTime(entry.turn.question.ts)}`
-                      : ""}
-                  </span>
-                  {/* 人的输入：靠右的小气泡，和正文提问同色 */}
-                  <span
-                    className="line-clamp-2 max-w-[200px] break-words rounded-[10px] rounded-se-[3px] px-2 py-1 text-start text-caption text-fg-1 transition-[filter] group-hover/outline:brightness-110"
-                    style={{
-                      background:
-                        "color-mix(in srgb, var(--reader-accent) 14%, var(--bg-subtle))",
-                    }}
-                  >
-                    {entry.question || rt("outlineEmptyQuestion")}
-                  </span>
-                </button>
-              )}
+              <SessionOutlineQuestion
+                turn={turn}
+                active={active}
+                onJump={onJumpQuestion}
+              />
 
-              <button
-                type="button"
-                onClick={() => onJumpReply(entry.turn)}
-                className="group/outline flex min-w-0 items-start gap-1.5 rounded-control text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                {/* AI 的输出：靠左，带 Agent 头像，正文不加底色 */}
-                <span className="mt-0.5 origin-top-left scale-[0.72]">
-                  <SessionAgentAvatar />
-                </span>
-                <span className="-ms-1.5 flex min-w-0 flex-1 flex-col gap-0.5">
-                  <span className="flex items-center gap-1 text-[11px] tabular-nums text-fg-3">
-                    {entry.steps > 0 &&
-                      rt("outlineSteps", { count: entry.steps })}
-                    {entry.failed && (
-                      <span
-                        aria-label={rt("outlineFailed")}
-                        className="h-1.5 w-1.5 rounded-full bg-danger"
-                      />
-                    )}
-                  </span>
-                  <span
-                    className={cn(
-                      "line-clamp-2 break-words text-caption transition-colors group-hover/outline:text-fg-1",
-                      entry.reply ? "text-fg-2" : "italic text-fg-3",
-                    )}
-                  >
-                    {entry.reply ||
-                      (entry.turn.aborted
-                        ? rt("outlineAborted")
-                        : rt("outlineNoReply"))}
-                  </span>
-                </span>
-              </button>
+              <SessionOutlineReply turn={turn} onJump={onJumpReply} />
             </li>
           );
         })}

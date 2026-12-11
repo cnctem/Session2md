@@ -20,6 +20,7 @@ import {
 import { toast } from "@/lib/toast";
 
 import { sessionsApi } from "@/lib/api";
+import { useCompactLayout } from "@/hooks/useCompactLayout";
 import { useMoneyFormat } from "@/hooks/useMoneyFormat";
 import { cn } from "@/lib/utils";
 import type { SessionMessage, SessionMeta, TurnIndex } from "@/types";
@@ -199,6 +200,12 @@ export function SessionReader({
       return !open;
     });
   }, []);
+  // 紧凑布局下右侧目录收进顶栏，点开的是悬浮面板；离开紧凑布局时收起面板
+  const compact = useCompactLayout();
+  const [outlinePanelOpen, setOutlinePanelOpen] = useState(false);
+  useEffect(() => {
+    if (!compact) setOutlinePanelOpen(false);
+  }, [compact]);
 
   const style = useMemo(
     () => getAgentReaderStyle(session.providerId),
@@ -746,8 +753,15 @@ export function SessionReader({
           messageCount={messages.length}
           model={model}
           progress={progress}
+          compact={compact}
+          turns={turns}
+          activeTurn={activeTurn}
           outlineOpen={outlineOpen}
           onToggleOutline={toggleOutline}
+          outlinePanelOpen={outlinePanelOpen}
+          onOutlinePanelOpenChange={setOutlinePanelOpen}
+          onJumpQuestion={jumpToQuestion}
+          onJumpReply={jumpToReply}
           find={{
             open: findOpen,
             query: findQuery,
@@ -790,7 +804,7 @@ export function SessionReader({
               </Button>
             )}
           </div>
-          {outlineOpen && !failed && turns.length > 0 && (
+          {!compact && outlineOpen && !failed && turns.length > 0 && (
             <SessionOutline
               turns={turns}
               activeTurn={activeTurn}

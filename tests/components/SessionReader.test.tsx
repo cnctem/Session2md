@@ -99,6 +99,25 @@ const renderReader = (
 /** 正文滚动区（右侧对话目录里也有同样的摘要，断言正文时限定在这里） */
 const conversation = () => screen.getByRole("region", { name: "对话内容" });
 
+/** 模拟视口是否窄于隐藏右侧目录的 lg 断点（紧凑布局）。 */
+const stubViewport = (compact: boolean) => {
+  const query = {
+    matches: compact,
+    media: "(max-width: 1023.98px)",
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    dispatchEvent: vi.fn(),
+    onchange: null,
+  } as unknown as MediaQueryList;
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn(() => query),
+  );
+  return query;
+};
+
 /** 步骤行按钮（accessible name 带完整标题与状态） */
 const stepButton = (name: RegExp) => screen.getByRole("button", { name });
 
@@ -116,6 +135,7 @@ describe("SessionReader", () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
   describe("五家 Agent 共用骨架，只换符号、动词与合并规则", () => {
@@ -567,6 +587,52 @@ describe("SessionReader", () => {
     expect(window.localStorage.getItem("cc-switch.sessionReader.outline")).toBe(
       "false",
     );
+  });
+
+  it("紧凑布局：目录入口变成三横图标，悬浮面板两边对话都列且不要小字", () => {
+    stubViewport(true);
+    renderReader("claude", fixtures.claude);
+
+    // 侧栏目录收起，入口仍在顶栏，图标换成三横
+    expect(
+      screen.queryByRole("navigation", { name: "对话目录" }),
+    ).not.toBeInTheDocument();
+    const entry = screen.getByRole("button", { name: "对话目录" });
+    expect(entry.querySelector(".lucide-menu")).toBeInTheDocument();
+
+    fireEvent.click(entry);
+    const panel = screen.getByRole("dialog", { name: "对话目录" });
+    expect(
+      within(panel).getByText(/cargo build 一直报 tokio_util 找不到/),
+    ).toBeInTheDocument();
+    // 和侧栏一样，双方对话都在，但不显示 Agent 头像
+    expect(within(panel).getByText(/构建已经通过/)).toBeInTheDocument();
+    expect(panel.querySelector("[data-agent-avatar]")).toBeNull();
+    // 不要「你 · 时间」「N 步」这类小字元信息行
+    expect(within(panel).queryByText(/^你/)).not.toBeInTheDocument();
+    expect(within(panel).queryByText(/^\d+ 步$/)).not.toBeInTheDocument();
+
+    // 点提问跳转并收起面板
+    fireEvent.click(
+      within(panel).getByText(/cargo build 一直报 tokio_util 找不到/),
+    );
+    expect(
+      screen.queryByRole("dialog", { name: "对话目录" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("紧凑面板：没有回复的轮不显示 Agent 空状态", () => {
+    stubViewport(true);
+    renderReader("claude", [
+      msg("user", [text("只有提问，没有回复")], { turnId: "t1" }),
+    ]);
+
+    fireEvent.click(screen.getByRole("button", { name: "对话目录" }));
+    const panel = screen.getByRole("dialog", { name: "对话目录" });
+    expect(within(panel).getByText("只有提问，没有回复")).toBeInTheDocument();
+    expect(within(panel).queryByText("没有回复")).not.toBeInTheDocument();
+    expect(within(panel).queryByText("已中断")).not.toBeInTheDocument();
+    expect(panel.querySelector("[data-agent-avatar]")).toBeNull();
   });
 
   it("章节：正文里成行、目录里可点、导出为小标题", async () => {

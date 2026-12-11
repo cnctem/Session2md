@@ -1,10 +1,11 @@
-import { memo, type RefObject } from "react";
+import { memo, type CSSProperties, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import {
   ArrowDown,
   ArrowUp,
   Copy,
   Download,
+  Menu,
   MoreHorizontal,
   PanelRight,
   Search,
@@ -21,6 +22,11 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { HoverTip } from "@/components/ui/hover-tip";
 import { fieldClass } from "@/components/ui/input";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 import type { SessionMeta, TurnIndex } from "@/types";
 import { sessionMenuItemClass } from "../SessionItem";
@@ -30,9 +36,12 @@ import {
   formatClock,
   formatShortDateTime,
 } from "../utils";
+import { useReaderContext } from "./context";
 import { useReaderT } from "./i18n";
 import { PathChip } from "./PathChip";
+import { SessionOutlinePanel } from "./SessionOutlinePanel";
 import { formatDuration } from "./toolSummary";
+import type { SessionTurn } from "./turns";
 
 export const readerIconButton =
   "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-control text-fg-2 transition-colors hover:bg-subtle hover:text-fg-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-40";
@@ -72,8 +81,17 @@ export interface SessionReaderToolbarProps {
   messageCount: number;
   model?: string;
   progress: { loaded: number; total: number | null } | null;
+  /** 窄于 lg 断点的紧凑布局：目录入口改用悬浮面板 */
+  compact: boolean;
+  /** 悬浮目录面板里展示的轮次（用户和 Agent 双方都要） */
+  turns: SessionTurn[];
+  activeTurn: number;
   outlineOpen: boolean;
   onToggleOutline: () => void;
+  outlinePanelOpen: boolean;
+  onOutlinePanelOpenChange: (open: boolean) => void;
+  onJumpQuestion: (turn: SessionTurn) => void;
+  onJumpReply: (turn: SessionTurn) => void;
   find: FindState;
   findInputRef: RefObject<HTMLInputElement>;
   findButtonRef: RefObject<HTMLButtonElement>;
@@ -101,8 +119,15 @@ export const SessionReaderToolbar = memo(function SessionReaderToolbar({
   messageCount,
   model,
   progress,
+  compact,
+  turns,
+  activeTurn,
   outlineOpen,
   onToggleOutline,
+  outlinePanelOpen,
+  onOutlinePanelOpenChange,
+  onJumpQuestion,
+  onJumpReply,
   find,
   findInputRef,
   findButtonRef,
@@ -121,6 +146,7 @@ export const SessionReaderToolbar = memo(function SessionReaderToolbar({
 }: SessionReaderToolbarProps) {
   const { t } = useTranslation();
   const rt = useReaderT();
+  const { style } = useReaderContext();
   const { range, duration } = formatRange(
     session.createdAt,
     session.lastActiveAt,
@@ -385,21 +411,73 @@ export const SessionReaderToolbar = memo(function SessionReaderToolbar({
                   </button>
                 </HoverTip>
               )}
-              <HoverTip content={rt("outlineToggle")}>
-                <button
-                  type="button"
-                  aria-label={rt("outlineToggle")}
-                  aria-pressed={outlineOpen}
-                  onClick={onToggleOutline}
-                  className={cn(
-                    readerIconButton,
-                    "h-8 w-8 max-lg:hidden",
-                    outlineOpen && "bg-selected text-fg-1",
-                  )}
+              {compact ? (
+                <Popover
+                  open={outlinePanelOpen}
+                  onOpenChange={onOutlinePanelOpenChange}
                 >
-                  <PanelRight className="h-4 w-4" strokeWidth={1.5} />
-                </button>
-              </HoverTip>
+                  <HoverTip content={rt("outlineToggle")}>
+                    <PopoverTrigger asChild>
+                      <button
+                        type="button"
+                        aria-label={rt("outlineToggle")}
+                        aria-haspopup="dialog"
+                        aria-expanded={outlinePanelOpen}
+                        className={cn(
+                          readerIconButton,
+                          "h-8 w-8",
+                          outlinePanelOpen && "bg-selected text-fg-1",
+                        )}
+                      >
+                        <Menu className="h-4 w-4" strokeWidth={1.5} />
+                      </button>
+                    </PopoverTrigger>
+                  </HoverTip>
+                  <PopoverContent
+                    align="end"
+                    sideOffset={6}
+                    collisionPadding={12}
+                    aria-label={rt("outlineTitle")}
+                    data-session-outline-panel
+                    className="flex max-h-[min(70vh,560px)] w-[300px] max-w-[calc(100vw-1.5rem)] flex-col overflow-hidden rounded-panel border-border bg-surface p-0 shadow-v7-md"
+                    style={
+                      {
+                        "--reader-accent": `var(${style.accentVar})`,
+                      } as CSSProperties
+                    }
+                  >
+                    <SessionOutlinePanel
+                      turns={turns}
+                      activeTurn={activeTurn}
+                      onJumpQuestion={(turn) => {
+                        onOutlinePanelOpenChange(false);
+                        onJumpQuestion(turn);
+                      }}
+                      onJumpReply={(turn) => {
+                        onOutlinePanelOpenChange(false);
+                        onJumpReply(turn);
+                      }}
+                      onClose={() => onOutlinePanelOpenChange(false)}
+                    />
+                  </PopoverContent>
+                </Popover>
+              ) : (
+                <HoverTip content={rt("outlineToggle")}>
+                  <button
+                    type="button"
+                    aria-label={rt("outlineToggle")}
+                    aria-pressed={outlineOpen}
+                    onClick={onToggleOutline}
+                    className={cn(
+                      readerIconButton,
+                      "h-8 w-8 max-lg:hidden",
+                      outlineOpen && "bg-selected text-fg-1",
+                    )}
+                  >
+                    <PanelRight className="h-4 w-4" strokeWidth={1.5} />
+                  </button>
+                </HoverTip>
+              )}
               <HoverTip content={rt("exportMarkdown")}>
                 <button
                   type="button"
