@@ -8,11 +8,10 @@ import {
   useState,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { listen } from "@tauri-apps/api/event";
 import {
   CheckSquare,
-  ChevronRight,
   FolderOpen,
   RefreshCw,
   Search,
@@ -23,11 +22,6 @@ import {
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@/components/ui/collapsible";
 import {
   Dialog,
   DialogContent,
@@ -53,20 +47,17 @@ import {
 } from "@/components/ui/select";
 import { useSession2mdSettingsQuery } from "@/lib/query/session2mdSettings";
 import { sessionsApi } from "@/lib/api";
+import { useSessionsQuery } from "@/lib/query/queries";
 import { useSessionTranscript } from "@/lib/query/sessions";
 import { copyText } from "@/lib/clipboard";
 import { useCompactLayout } from "@/hooks/useCompactLayout";
 import { cn } from "@/lib/utils";
 import type { SessionContentHit, SessionMessage, SessionMeta } from "@/types";
 
-import { SessionItem } from "./SessionItem";
+import { SessionList } from "./SessionList";
 import { SessionProviderIcon } from "./SessionProviderIcon";
 import { SessionReader } from "./reader/SessionReader";
-import {
-  buildTurns,
-  type ReaderFilter,
-  type SessionTurn,
-} from "./reader/turns";
+import { buildTurns, type ReaderFilter } from "./reader/turns";
 import { transcriptToMarkdown } from "./reader/exportMarkdown";
 import { getAgentReaderStyle } from "./reader/agentStyles";
 import { useReaderT } from "./reader/i18n";
@@ -76,12 +67,13 @@ import {
   canDeleteSession,
   formatSessionTitle,
   getProviderLabel,
+  getSessionKey,
   groupSessionsByProject,
   groupSessionsByTime,
-  shortenHomePath,
 } from "./utils";
 
 const SESSION_QUERY_KEY = ["sessions"] as const;
+const EMPTY_SESSIONS: SessionMeta[] = [];
 const GROUP_MODE_KEY = "session2md.sessionManager.groupMode";
 
 type GroupMode = "time" | "project";
@@ -99,9 +91,6 @@ const readGroupMode = (): GroupMode => {
     return "time";
   }
 };
-
-const sessionKey = (session: SessionMeta) =>
-  `${session.providerId}:${session.sourcePath ?? session.sessionId}`;
 
 const matchesQuery = (session: SessionMeta, query: string) => {
   if (!query) return true;
@@ -137,11 +126,8 @@ export function SessionManagerPage({
   const queryClient = useQueryClient();
   const rt = useReaderT();
   const { data: settings } = useSession2mdSettingsQuery();
-  const sessionsQuery = useQuery({
-    queryKey: SESSION_QUERY_KEY,
-    queryFn: sessionsApi.list,
-  });
-  const sessions = sessionsQuery.data ?? [];
+  const sessionsQuery = useSessionsQuery();
+  const sessions = sessionsQuery.data ?? EMPTY_SESSIONS;
 
   const [query, setQuery] = useState("");
   const deferredQuery = useDeferredValue(query);
@@ -286,8 +272,9 @@ export function SessionManagerPage({
 
   const selected = useMemo(
     () =>
-      visibleSessions.find((session) => sessionKey(session) === selectedKey) ??
-      null,
+      visibleSessions.find(
+        (session) => getSessionKey(session) === selectedKey,
+      ) ?? null,
     [selectedKey, visibleSessions],
   );
   const transcript = useSessionTranscript(
@@ -359,7 +346,7 @@ export function SessionManagerPage({
   useEffect(() => {
     if (groupMode !== "project" || !selectedKey) return;
     const group = groups.find((entry) =>
-      entry.sessions.some((session) => sessionKey(session) === selectedKey),
+      entry.sessions.some((session) => getSessionKey(session) === selectedKey),
     );
     if (!group) return;
     setExpandedProjectGroups((current) => {
@@ -388,6 +375,15 @@ export function SessionManagerPage({
       return next;
     });
   }, []);
+
+  const selectSession = useCallback((session: SessionMeta) => {
+    setSelectedKey(getSessionKey(session));
+  }, []);
+
+  const toggleSessionChecked = useCallback(
+    (session: SessionMeta) => toggleChecked(getSessionKey(session)),
+    [toggleChecked],
+  );
 
   const handleDelete = useCallback(
     async (targets: DeleteTarget[]) => {
@@ -418,7 +414,7 @@ export function SessionManagerPage({
         }
         if (
           selected &&
-          targets.some((target) => sessionKey(target) === selectedKey)
+          targets.some((target) => getSessionKey(target) === selectedKey)
         ) {
           setSelectedKey(null);
         }
@@ -447,11 +443,6 @@ export function SessionManagerPage({
     }
   }, []);
 
-  const turns = useMemo<SessionTurn[]>(
-    () => buildTurns(transcript.messages as SessionMessage[]),
-    [transcript.messages],
-  );
-
   const buildExport = useCallback(
     async (
       format: "session2md" | "reader",
@@ -465,6 +456,7 @@ export function SessionManagerPage({
     ) => {
       if (!selected) return "";
       if (format === "reader") {
+        const turns = buildTurns(transcript.messages);
         return transcriptToMarkdown(formatSessionTitle(selected), turns, {
           style: getAgentReaderStyle(selected.providerId),
           appName: getProviderLabel(selected.providerId, t),
@@ -475,18 +467,14 @@ export function SessionManagerPage({
           includeThinking: options.includeThinking,
         });
       }
-      return buildSession2mdMarkdown(
-        selected,
-        transcript.messages as SessionMessage[],
-        options,
-        t,
-      );
+      return buildSession2mdMarkdown(selected, transcript.messages, options, t);
     },
-    [rt, selected, t, transcript.messages, turns],
+    [rt, selected, t, transcript.messages],
   );
 
-  const checkedSessions = sessions.filter((session) =>
-    checkedKeys.has(sessionKey(session)),
+  const checkedSessions = useMemo(
+    () => sessions.filter((session) => checkedKeys.has(getSessionKey(session))),
+    [checkedKeys, sessions],
   );
   const deletable = selected ? canDeleteSession(selected) : false;
   const dshDelete = (deleteTargets ?? []).some(
@@ -694,113 +682,26 @@ export function SessionManagerPage({
           )}
         </div>
 
-        <div
-          className="min-h-0 flex-1 overflow-y-auto p-2"
-          data-compact={compact ? "true" : undefined}
-        >
-          {sessionsQuery.isLoading ? (
-            <p className="p-4 text-caption text-fg-3">
-              {t("common.loading", { defaultValue: "加载中…" })}
-            </p>
-          ) : groups.length === 0 ? (
-            <p className="p-4 text-caption text-fg-3">
-              {t("sessionManager.empty", { defaultValue: "没有匹配的会话" })}
-            </p>
-          ) : (
-            groups.map((group) => {
-              const rows = group.sessions.map((session) => {
-                const key = sessionKey(session);
-                const hit =
-                  contentHits[
-                    `${session.providerId}:${session.sourcePath ?? ""}`
-                  ];
-                return (
-                  <div key={key} className="flex flex-col">
-                    <SessionItem
-                      session={session}
-                      active={key === selectedKey}
-                      selectionMode={selectionMode}
-                      checked={checkedKeys.has(key)}
-                      compact={compact}
-                      onSelect={() => setSelectedKey(key)}
-                      onToggleChecked={() => toggleChecked(key)}
-                    />
-                    {hit && searchMode === "content" && (
-                      <p className="px-3 pb-1 text-badge text-fg-3">
-                        {t("sessionManager.matchCount", {
-                          defaultValue: "{{count}} 处命中",
-                          count: hit.matchCount,
-                        })}
-                      </p>
-                    )}
-                  </div>
-                );
-              });
-
-              if (groupMode === "time") {
-                return (
-                  <section key={group.key} className="mb-3">
-                    <h2 className="px-2 pb-1 text-badge font-medium text-fg-3">
-                      {group.label}
-                      <span className="ms-1.5 text-fg-3/70">
-                        {group.sessions.length}
-                      </span>
-                    </h2>
-                    <div className="flex flex-col gap-0.5">{rows}</div>
-                  </section>
-                );
-              }
-
-              const open = searching || expandedProjectGroups.has(group.key);
-              return (
-                <section key={group.key} className="mb-0.5">
-                  <Collapsible
-                    open={open}
-                    onOpenChange={(next) => toggleProjectGroup(group.key, next)}
-                  >
-                    <CollapsibleTrigger asChild>
-                      <button
-                        type="button"
-                        className="flex w-full items-center gap-1.5 rounded-control px-2 py-1.5 text-start transition-colors hover:bg-subtle focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                        title={group.path ?? undefined}
-                      >
-                        <ChevronRight
-                          aria-hidden="true"
-                          className={cn(
-                            "h-3 w-3 shrink-0 text-fg-3 transition-transform",
-                            open && "rotate-90",
-                          )}
-                        />
-                        <span className="flex min-w-0 flex-1 items-baseline gap-1.5 overflow-hidden">
-                          <span className="min-w-0 truncate text-body font-medium text-fg-1">
-                            {group.label}
-                          </span>
-                          {group.path && (
-                            <span
-                              className="min-w-0 truncate text-badge text-fg-3 max-lg:hidden"
-                              title={group.path}
-                            >
-                              {shortenHomePath(group.path)}
-                            </span>
-                          )}
-                        </span>
-                        <span className="shrink-0 text-badge text-fg-3">
-                          {group.sessions.length}
-                        </span>
-                      </button>
-                    </CollapsibleTrigger>
-                    <CollapsibleContent>
-                      <div className="flex flex-col gap-0.5 pb-1 pt-0.5">
-                        {rows}
-                      </div>
-                    </CollapsibleContent>
-                  </Collapsible>
-                </section>
-              );
-            })
-          )}
-        </div>
-
+        <SessionList
+          groups={groups}
+          groupMode={groupMode}
+          searching={searching}
+          expandedProjectGroups={expandedProjectGroups}
+          onToggleProjectGroup={toggleProjectGroup}
+          selectedKey={selectedKey}
+          selectionMode={selectionMode}
+          checkedKeys={checkedKeys}
+          compact={compact}
+          contentHits={contentHits}
+          searchMode={searchMode}
+          onSelect={selectSession}
+          onToggleChecked={toggleSessionChecked}
+          loading={sessionsQuery.isLoading}
+          loadingLabel={t("common.loading", { defaultValue: "加载中…" })}
+          emptyLabel={t("sessionManager.empty", {
+            defaultValue: "没有匹配的会话",
+          })}
+        />
         {selectionMode && (
           <div className="flex shrink-0 items-center gap-2 border-t border-border p-2">
             <span className="text-caption text-fg-2">

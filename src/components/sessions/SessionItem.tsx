@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { Check } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
@@ -22,11 +23,11 @@ interface SessionItemProps {
   checked: boolean;
   /** 紧凑模式：面板收窄时让标题独占整行，Agent 图标缩到第二排。 */
   compact?: boolean;
-  onSelect: () => void;
-  onToggleChecked: () => void;
+  onSelect: (session: SessionMeta) => void;
+  onToggleChecked: (session: SessionMeta) => void;
 }
 
-export function SessionItem({
+export const SessionItem = memo(function SessionItem({
   session,
   active,
   selectionMode,
@@ -51,12 +52,14 @@ export function SessionItem({
       role="button"
       tabIndex={0}
       aria-current={active ? "true" : undefined}
-      onClick={() => (selectionMode ? onToggleChecked() : onSelect())}
+      onClick={() =>
+        selectionMode ? onToggleChecked(session) : onSelect(session)
+      }
       onKeyDown={(event) => {
         if (event.key === "Enter" || event.key === " ") {
           event.preventDefault();
-          if (selectionMode) onToggleChecked();
-          else onSelect();
+          if (selectionMode) onToggleChecked(session);
+          else onSelect(session);
         }
       }}
       className={cn(
@@ -72,7 +75,10 @@ export function SessionItem({
             className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center"
             onClick={stopPropagation}
           >
-            <Checkbox checked={checked} onCheckedChange={onToggleChecked} />
+            <Checkbox
+              checked={checked}
+              onCheckedChange={() => onToggleChecked(session)}
+            />
           </span>
         ) : (
           <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center">
@@ -98,7 +104,7 @@ export function SessionItem({
                 >
                   <Checkbox
                     checked={checked}
-                    onCheckedChange={onToggleChecked}
+                    onCheckedChange={() => onToggleChecked(session)}
                   />
                 </span>
               ) : (
@@ -128,4 +134,4 @@ export function SessionItem({
       )}
     </div>
   );
-}
+});

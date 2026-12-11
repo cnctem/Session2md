@@ -309,6 +309,9 @@ export const useSessionsQuery = () => {
     queryKey: ["sessions"],
     queryFn: async () => sessionsApi.list(),
     staleTime: 30 * 1000,
+    // 每次 list_sessions 都是一次全量磁盘扫描；窗口获焦/重新挂载不应该
+    // 在没有变化时再扫一遍。用户仍可通过列表刷新按钮主动触发。
+    refetchOnWindowFocus: false,
   });
 };
 
