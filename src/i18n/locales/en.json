@@ -1334,7 +1334,6 @@
     "empty": "No matching sessions",
     "searchMessageBody": "Search message bodies",
     "searching": "Searching…",
-    "indexing": "Indexing {{processed}}/{{total}}",
     "contentSearchHint": "Type at least 2 characters to search message bodies",
     "exportTitle": "Export session",
     "exportFormat": "markdown document layout contract",

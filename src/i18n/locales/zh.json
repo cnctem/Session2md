@@ -1334,7 +1334,6 @@
     "empty": "没有匹配的会话",
     "searchMessageBody": "搜索消息正文",
     "searching": "正在搜索…",
-    "indexing": "索引中 {{processed}}/{{total}}",
     "contentSearchHint": "输入至少 2 个字符搜索消息正文",
     "exportTitle": "导出会话",
     "exportFormat": "markdown 文档布局契约",

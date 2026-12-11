@@ -1334,7 +1334,6 @@
     "empty": "一致するセッションがありません",
     "searchMessageBody": "メッセージ本文を検索",
     "searching": "検索中…",
-    "indexing": "インデックス作成中 {{processed}}/{{total}}",
     "contentSearchHint": "2 文字以上で本文を検索できます",
     "exportTitle": "セッションをエクスポート",
     "exportFormat": "markdown ドキュメントのレイアウト契約",

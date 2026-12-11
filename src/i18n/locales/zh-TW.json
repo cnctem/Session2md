@@ -1335,7 +1335,6 @@
     "empty": "沒有符合的會話",
     "searchMessageBody": "搜尋訊息內文",
     "searching": "正在搜尋…",
-    "indexing": "索引中 {{processed}}/{{total}}",
     "contentSearchHint": "輸入至少 2 個字元搜尋訊息內文",
     "exportTitle": "匯出會話",
     "exportFormat": "markdown 文件版面配置契約",

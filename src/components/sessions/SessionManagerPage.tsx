@@ -11,7 +11,6 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
-import { listen } from "@tauri-apps/api/event";
 import {
   CheckSquare,
   FolderOpen,
@@ -185,13 +184,7 @@ export function SessionManagerPage({
   );
   const [deleting, setDeleting] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
-  const [indexStatus, setIndexStatus] = useState<{
-    running: boolean;
-    processed: number;
-    total: number;
-  } | null>(null);
   const indexSyncStarted = useRef(false);
-  const lastIndexStatusAt = useRef(0);
 
   useEffect(() => {
     try {
@@ -204,12 +197,12 @@ export function SessionManagerPage({
   // Warm the content index once so switching to body search is fast. Wait for
   // the list scan to finish: sync_session_index reuses RECENT_SCAN, otherwise
   // startup scans every provider twice. Turning body search off drops the index,
-  // so remember to rebuild it when the setting is turned back on.
+  // so remember to rebuild it when the setting is turned back on. Progress is
+  // not surfaced in the UI: the short-lived "indexing" line felt like a flash.
   useEffect(() => {
     if (!settings) return;
     if (!settings.sessionContentSearchEnabled) {
       indexSyncStarted.current = false;
-      setIndexStatus(null);
       setSearchMode("metadata");
       return;
     }
@@ -220,37 +213,13 @@ export function SessionManagerPage({
     const cancel = scheduleWhenIdle(() => {
       if (cancelled || indexSyncStarted.current) return;
       indexSyncStarted.current = true;
-      void sessionsApi
-        .syncContentIndex()
-        .then((status) => {
-          if (!cancelled) setIndexStatus(status);
-        })
-        .catch(() => undefined);
+      void sessionsApi.syncContentIndex().catch(() => undefined);
     });
     return () => {
       cancelled = true;
       cancel();
     };
   }, [settings, sessionsQuery.isFetching, sessionsQuery.isSuccess]);
-
-  useEffect(() => {
-    let dispose: (() => void) | undefined;
-    void listen<{ running: boolean; processed: number; total: number }>(
-      "session-index-status",
-      (event) => {
-        const now = Date.now();
-        // 索引进度每 25 个会话发一次；节流，避免索引期间整页持续重渲染。
-        if (event.payload.running && now - lastIndexStatusAt.current < 500) {
-          return;
-        }
-        lastIndexStatusAt.current = now;
-        setIndexStatus(event.payload);
-      },
-    ).then((unlisten) => {
-      dispose = unlisten;
-    });
-    return () => dispose?.();
-  }, []);
 
   // 设置里的「Agent 显示」：隐藏的 Agent 既不列在来源筛选里，也不显示其会话。
   const hiddenProviderIds = useMemo(
@@ -291,7 +260,6 @@ export function SessionManagerPage({
             bySource[`${hit.providerId}:${hit.sourcePath}`] = hit;
           }
           setContentHits(bySource);
-          setIndexStatus(result.status);
         })
         .catch((error: unknown) => {
           if (!(error instanceof DOMException && error.name === "AbortError")) {
@@ -775,29 +743,13 @@ export function SessionManagerPage({
             </DropdownMenu>
           </div>
 
-          {indexStatus?.running && (
-            <div className="text-badge text-fg-3">
-              {t("sessionManager.indexing", {
-                defaultValue: "索引中 {{processed}}/{{total}}",
-                processed: indexStatus.processed,
-                total: indexStatus.total,
-              })}
-            </div>
-          )}
-
           {searchMode === "content" && (
             <div className="text-badge text-fg-3">
               {searchingContent
                 ? t("sessionManager.searching", { defaultValue: "正在搜索…" })
-                : indexStatus?.running
-                  ? t("sessionManager.indexing", {
-                      defaultValue: "索引中 {{processed}}/{{total}}",
-                      processed: indexStatus.processed,
-                      total: indexStatus.total,
-                    })
-                  : t("sessionManager.contentSearchHint", {
-                      defaultValue: "输入至少 2 个字符搜索消息正文",
-                    })}
+                : t("sessionManager.contentSearchHint", {
+                    defaultValue: "输入至少 2 个字符搜索消息正文",
+                  })}
             </div>
           )}
         </div>
