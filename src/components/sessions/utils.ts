@@ -229,6 +229,19 @@ export const formatSessionTitle = (session: SessionMeta) => {
   );
 };
 
+/** 导出文件名：替换掉文件系统不允许的字符，限制长度，保留可读的标题。 */
+export const getSessionMarkdownFileName = (session: SessionMeta) => {
+  const sanitizedTitle = formatSessionTitle(session)
+    .replace(/[<>:"/\\|?*\u0000-\u001f]/g, "-")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 80)
+    .replace(/[. -]+$/g, "");
+  const baseName = sanitizedTitle || `session-${session.sessionId.slice(0, 8)}`;
+
+  return `${baseName}.md`;
+};
+
 /** 第二行的「最后：…」：summary 和标题相同时不写。 */
 export const getSessionLastText = (session: SessionMeta) => {
   const summary = session.summary?.trim();

@@ -3,6 +3,7 @@ import {
   canDeleteSession,
   formatSessionTitle,
   getBaseName,
+  getSessionMarkdownFileName,
   groupSessionsByProject,
   groupSessionsByTime,
   highlightText,
@@ -33,6 +34,18 @@ describe("session utils", () => {
     expect(formatSessionTitle(session({ sessionId: "1234567890" }))).toBe(
       "12345678",
     );
+  });
+
+  it("builds a filesystem-safe Markdown file name from the title", () => {
+    expect(
+      getSessionMarkdownFileName(session({ title: "Fix: auth/login?  " })),
+    ).toBe("Fix- auth-login.md");
+    expect(
+      getSessionMarkdownFileName(session({ title: "a".repeat(120) })),
+    ).toBe(`${"a".repeat(80)}.md`);
+    expect(
+      getSessionMarkdownFileName(session({ title: "", sessionId: "12345678" })),
+    ).toBe("12345678.md");
   });
 
   it("recognizes the 30 supported providers", () => {

@@ -219,9 +219,9 @@ describe("SessionManagerPage", () => {
     const [name, markdown] = vi.mocked(sessionsApi.exportMarkdown).mock
       .calls[0];
     expect(name).toBe("Runtime contract.md");
-    expect(markdown).toContain("## User");
-    expect(markdown).toContain("hello from the session");
-    expect(markdown).toContain("## Assistant");
+    expect(markdown).toBe(
+      "## User\n\nhello from the session\n\n" + "## Assistant\n\nhello back\n",
+    );
   });
 
   it("opens the most recent session when nothing is selected", async () => {

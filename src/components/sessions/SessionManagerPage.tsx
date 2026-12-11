@@ -54,18 +54,20 @@ import { useSessionTranscript } from "@/lib/query/sessions";
 import { copyText } from "@/lib/clipboard";
 import { useCompactLayout } from "@/hooks/useCompactLayout";
 import { cn } from "@/lib/utils";
-import type { SessionContentHit, SessionMessage, SessionMeta } from "@/types";
+import type { SessionContentHit, SessionMeta } from "@/types";
 
 import { SessionList } from "./SessionList";
 import { SessionProviderIcon } from "./SessionProviderIcon";
 import type { ReaderFilter } from "./reader/turns";
 import { useReaderT } from "./reader/i18n";
 import { SessionExportDialog } from "./SessionExportDialog";
+import { buildSession2mdMarkdown } from "./session2mdMarkdown";
 import {
   SESSION_APP_IDS,
   canDeleteSession,
   formatSessionTitle,
   getProviderLabel,
+  getSessionMarkdownFileName,
   getSessionKey,
   groupSessionsByProject,
   groupSessionsByTime,
@@ -555,7 +557,9 @@ export function SessionManagerPage({
           includeThinking: options.includeThinking,
         });
       }
-      return buildSession2mdMarkdown(selected, transcript.messages, options, t);
+      return buildSession2mdMarkdown(transcript.messages, options, (ref) =>
+        readBlockText(selected.providerId, selected.sourcePath, ref),
+      );
     },
     [rt, selected, t, transcript.messages],
   );
@@ -868,8 +872,14 @@ export function SessionManagerPage({
         onExport={async (format, options) => {
           if (!selected) return;
           const markdown = await buildExport(format, options);
-          const name = `${formatSessionTitle(selected).replace(/[\\/:*?"<>|]/g, "_")}.md`;
-          const saved = await sessionsApi.exportMarkdown(name, markdown);
+          if (!markdown) {
+            toast.error(t("sessionManager.exportEmpty"));
+            return;
+          }
+          const saved = await sessionsApi.exportMarkdown(
+            getSessionMarkdownFileName(selected),
+            markdown,
+          );
           if (saved) {
             toast.success(
               t("sessionManager.exported", {
@@ -935,126 +945,29 @@ export function SessionManagerPage({
   );
 }
 
-interface Session2mdExportOptions {
-  includeThinking: boolean;
-  includeToolInputs: boolean;
-  includeToolOutputs: boolean;
-  includeSystem: boolean;
-  includeModel: boolean;
-}
-
-/**
- * Session2md's original flat Markdown export: one `## User/Assistant/Tool/System`
- * section per message. Tool call/result bodies come from the block text; when a
- * block is truncated the full body is fetched through `get_session_block_content`.
- */
-async function buildSession2mdMarkdown(
-  session: SessionMeta,
-  messages: SessionMessage[],
-  options: Session2mdExportOptions,
-  t: (key: string, options?: Record<string, unknown>) => string,
-): Promise<string> {
-  const lines: string[] = [
-    `# ${formatSessionTitle(session)}`,
-    "",
-    `- ${t("sessionManager.source", { defaultValue: "来源" })}: ${session.providerId}`,
-  ];
-  if (session.projectDir) {
-    lines.push(
-      `- ${t("sessionManager.projectDir", { defaultValue: "项目目录" })}: ${session.projectDir}`,
-    );
-  }
-  if (session.sessionId) {
-    lines.push(
-      `- ${t("sessionManager.sessionId", { defaultValue: "会话 ID" })}: ${session.sessionId}`,
-    );
-  }
-  lines.push("");
-
-  const fullText = async (
-    ref: NonNullable<
-      NonNullable<SessionMessage["blocks"]>[number] extends infer Block
-        ? Block extends { full?: infer Full }
-          ? Full
-          : never
-        : never
-    >,
-  ): Promise<string | undefined> => {
-    if (!session.sourcePath) return undefined;
-    try {
-      let offset: number | undefined;
-      let text = "";
-      for (let page = 0; page < 8; page += 1) {
-        const content = await sessionsApi.getBlockContent(
-          session.providerId,
-          session.sourcePath,
-          ref,
-          { offset },
-        );
-        text += content.text;
-        if (!content.truncated || content.nextOffset === undefined) break;
-        offset = content.nextOffset;
-      }
-      return text;
-    } catch {
-      return undefined;
+/** 按 ContentRef 读取块全文；分页直到读完或 8 页，失败时退回预览。 */
+async function readBlockText(
+  providerId: string,
+  sourcePath: string | null | undefined,
+  ref: Parameters<typeof sessionsApi.getBlockContent>[2],
+): Promise<string | undefined> {
+  if (!sourcePath) return undefined;
+  try {
+    let offset: number | undefined;
+    let text = "";
+    for (let page = 0; page < 8; page += 1) {
+      const content = await sessionsApi.getBlockContent(
+        providerId,
+        sourcePath,
+        ref,
+        { offset },
+      );
+      text += content.text;
+      if (!content.truncated || content.nextOffset === undefined) break;
+      offset = content.nextOffset;
     }
-  };
-
-  for (const message of messages) {
-    const role = message.role === "tool" ? "Tool" : message.role;
-    if (role.toLowerCase() === "system" && !options.includeSystem) continue;
-    const roleLabel =
-      role === "user"
-        ? "User"
-        : role === "assistant"
-          ? "Assistant"
-          : role === "tool"
-            ? "Tool"
-            : "System";
-    const parts: string[] = [];
-    for (const block of message.blocks ?? []) {
-      switch (block.type) {
-        case "text":
-          parts.push(block.text);
-          break;
-        case "thinking":
-          if (!options.includeThinking) break;
-          parts.push(
-            `> ${(block.text || block.summary || "").replace(/\n/g, "\n> ")}`,
-          );
-          break;
-        case "tool_call":
-          if (!options.includeToolInputs) break;
-          parts.push(`\`\`\`\n${block.rawName}\n${block.inputPreview}\n\`\`\``);
-          break;
-        case "tool_result":
-          if (!options.includeToolOutputs) break;
-          parts.push(
-            block.truncated && block.full
-              ? ((await fullText(block.full)) ?? block.preview)
-              : block.preview,
-          );
-          break;
-        case "image":
-          parts.push(
-            `![${block.image.alt ?? "image"}](${block.image.source.kind === "local_file" ? block.image.source.path : ""})`,
-          );
-          break;
-        case "event":
-          if (block.text) parts.push(block.text);
-          break;
-        case "step":
-          break;
-      }
-    }
-    const body = parts.filter((part) => part.trim()).join("\n\n");
-    if (!body) continue;
-    lines.push(`## ${roleLabel}`, "", body, "");
-    if (options.includeModel && message.meta?.model) {
-      lines.push(`_${message.meta.model}_`, "");
-    }
+    return text;
+  } catch {
+    return undefined;
   }
-
-  return `${lines.join("\n").trimEnd()}\n`;
 }
