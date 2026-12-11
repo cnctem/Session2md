@@ -86,7 +86,7 @@ const CONTENT_OPTIONS: ContentOption[] = [
 const EXPORT_OPTIONS_STORAGE_KEY = "session2md.export.options";
 
 const DEFAULT_EXPORT_OPTIONS: StoredExportOptions = {
-  format: "session2md",
+  format: "reader",
   includeThinking: false,
   includeToolInputs: false,
   includeToolOutputs: false,
@@ -102,7 +102,7 @@ const readStoredExportOptions = (): StoredExportOptions => {
     if (!raw) return DEFAULT_EXPORT_OPTIONS;
     const parsed = JSON.parse(raw) as Partial<StoredExportOptions>;
     return {
-      format: parsed.format === "reader" ? "reader" : "session2md",
+      format: parsed.format === "session2md" ? "session2md" : "reader",
       includeThinking: parsed.includeThinking === true,
       includeToolInputs: parsed.includeToolInputs === true,
       includeToolOutputs: parsed.includeToolOutputs === true,
