@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
+import { Info, Loader2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -11,15 +13,9 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Label } from "@/components/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import type { SessionMeta } from "@/types";
+import { extractErrorMessage } from "@/utils/errorUtils";
 
 export type SessionExportFormat = "session2md" | "reader";
 
@@ -34,6 +30,58 @@ export interface SessionExportOptions {
 interface StoredExportOptions extends SessionExportOptions {
   format: SessionExportFormat;
 }
+
+interface ContentOption {
+  key: keyof SessionExportOptions;
+  labelKey: string;
+  label: string;
+  descriptionKey: string;
+  description: string;
+  /** 只有 Session2md 扁平格式会导出工具和系统内容 */
+  session2mdOnly?: boolean;
+}
+
+const CONTENT_OPTIONS: ContentOption[] = [
+  {
+    key: "includeThinking",
+    labelKey: "sessionManager.exportThinking",
+    label: "包含思考内容",
+    descriptionKey: "sessionManager.exportThinkingHint",
+    description: "包含模型的思考与推理内容。",
+  },
+  {
+    key: "includeToolInputs",
+    labelKey: "sessionManager.exportToolInputs",
+    label: "包含工具参数",
+    descriptionKey: "sessionManager.exportToolInputsHint",
+    description: "包含工具调用的命令和参数。",
+    session2mdOnly: true,
+  },
+  {
+    key: "includeToolOutputs",
+    labelKey: "sessionManager.exportToolOutputs",
+    label: "包含工具输出",
+    descriptionKey: "sessionManager.exportToolOutputsHint",
+    description: "包含工具执行结果，超长内容会读取全文。",
+    session2mdOnly: true,
+  },
+  {
+    key: "includeSystem",
+    labelKey: "sessionManager.exportSystem",
+    label: "包含系统消息",
+    descriptionKey: "sessionManager.exportSystemHint",
+    description: "包含系统提示和注入的上下文。",
+    session2mdOnly: true,
+  },
+  {
+    key: "includeModel",
+    labelKey: "sessionManager.exportModel",
+    label: "包含模型标签",
+    descriptionKey: "sessionManager.exportModelHint",
+    description: "在回复末尾标注所用的模型。",
+    session2mdOnly: true,
+  },
+];
 
 const EXPORT_OPTIONS_STORAGE_KEY = "session2md.export.options";
 
@@ -82,7 +130,6 @@ interface SessionExportDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   session: SessionMeta | null;
-  building: boolean;
   onExport: (
     format: SessionExportFormat,
     options: SessionExportOptions,
@@ -93,7 +140,6 @@ export function SessionExportDialog({
   open,
   onOpenChange,
   session,
-  building,
   onExport,
 }: SessionExportDialogProps) {
   const { t } = useTranslation();
@@ -107,6 +153,12 @@ export function SessionExportDialog({
     setOptions(readStoredExportOptions());
   }, [open]);
 
+  // 对话框内改动立即记住；没有设置页，下一次打开沿用这里的选择。
+  useEffect(() => {
+    if (!open) return;
+    storeExportOptions(options);
+  }, [open, options]);
+
   const updateOption = <K extends keyof StoredExportOptions>(
     key: K,
     value: StoredExportOptions[K],
@@ -114,8 +166,28 @@ export function SessionExportDialog({
     setOptions((current) => ({ ...current, [key]: value }));
   };
 
+  const contentIsDefault = CONTENT_OPTIONS.every(
+    (option) => options[option.key] === DEFAULT_EXPORT_OPTIONS[option.key],
+  );
+
+  const resetContentOptions = () => {
+    setOptions((current) => ({
+      ...current,
+      includeThinking: DEFAULT_EXPORT_OPTIONS.includeThinking,
+      includeToolInputs: DEFAULT_EXPORT_OPTIONS.includeToolInputs,
+      includeToolOutputs: DEFAULT_EXPORT_OPTIONS.includeToolOutputs,
+      includeSystem: DEFAULT_EXPORT_OPTIONS.includeSystem,
+      includeModel: DEFAULT_EXPORT_OPTIONS.includeModel,
+    }));
+  };
+
+  const handleOpenChange = (nextOpen: boolean) => {
+    if (!nextOpen && exporting) return;
+    onOpenChange(nextOpen);
+  };
+
   const runExport = async () => {
-    storeExportOptions(options);
+    if (!session) return;
     setExporting(true);
     try {
       await onExport(options.format, {
@@ -126,119 +198,163 @@ export function SessionExportDialog({
         includeModel: options.includeModel,
       });
       onOpenChange(false);
+    } catch (error) {
+      toast.error(
+        t("sessionManager.exportFailed", {
+          defaultValue: "导出会话失败: {{error}}",
+          error: extractErrorMessage(error) || String(error),
+        }),
+      );
     } finally {
       setExporting(false);
     }
   };
 
+  const sessionLabel = session?.title?.trim() || session?.sessionId || "";
+  const formatHint =
+    options.format === "reader"
+      ? t("sessionManager.exportFormatReaderHint", {
+          defaultValue: "按轮次整理提问、步骤和最终回复。",
+        })
+      : t("sessionManager.exportFormatSession2mdHint", {
+          defaultValue: "按消息顺序导出，每个角色一个章节。",
+        });
+  const visibleContentOptions = CONTENT_OPTIONS.filter(
+    (option) => !option.session2mdOnly || options.format === "session2md",
+  );
+
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-md">
+    <Dialog open={open} onOpenChange={handleOpenChange}>
+      <DialogContent
+        className="max-w-lg"
+        onOpenAutoFocus={(event) => {
+          // 打开时不抢焦点：WKWebView 会给被聚焦的容器画一圈系统色
+          // focus ring，闪一下才消失。焦点留在触发按钮上，Tab 再进入表单。
+          event.preventDefault();
+        }}
+      >
         <DialogHeader>
           <DialogTitle>
             {t("sessionManager.exportTitle", { defaultValue: "导出会话" })}
           </DialogTitle>
-          <DialogDescription>
-            {session?.title ?? session?.sessionId ?? ""}
+          <DialogDescription
+            className="line-clamp-2 [overflow-wrap:anywhere]"
+            title={sessionLabel || undefined}
+          >
+            {sessionLabel}
           </DialogDescription>
         </DialogHeader>
 
-        <div className="flex flex-col gap-4">
+        <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-6 py-5">
           <div className="flex flex-col gap-1.5">
-            <Label htmlFor="session-export-format">
-              {t("sessionManager.exportFormat", { defaultValue: "导出格式" })}
-            </Label>
-            <Select
+            <span className="text-body font-medium text-fg-1">
+              {t("sessionManager.exportFormat", {
+                defaultValue: "markdown 文档布局契约",
+              })}
+            </span>
+            <SegmentedControl<SessionExportFormat>
+              aria-label={t("sessionManager.exportFormat", {
+                defaultValue: "markdown 文档布局契约",
+              })}
+              className="w-full"
               value={options.format}
-              onValueChange={(value) =>
-                updateOption("format", value as SessionExportFormat)
-              }
-            >
-              <SelectTrigger id="session-export-format">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="session2md">
-                  {t("sessionManager.exportFormatSession2md", {
+              onValueChange={(value) => updateOption("format", value)}
+              items={[
+                {
+                  value: "session2md",
+                  label: t("sessionManager.exportFormatSession2md", {
                     defaultValue: "Session2md（扁平对话）",
-                  })}
-                </SelectItem>
-                <SelectItem value="reader">
-                  {t("sessionManager.exportFormatReader", {
-                    defaultValue: "阅读器（按轮次）",
-                  })}
-                </SelectItem>
-              </SelectContent>
-            </Select>
+                  }),
+                },
+                {
+                  value: "reader",
+                  label: t("sessionManager.exportFormatReader", {
+                    defaultValue: "CC Switch（按轮次）",
+                  }),
+                },
+              ]}
+            />
+            <p className="text-caption text-fg-2">{formatHint}</p>
           </div>
 
-          <div className="flex flex-col gap-2">
-            <Option
-              label={t("sessionManager.exportThinking", {
-                defaultValue: "包含思考内容",
+          {options.format === "reader" && (
+            <p className="flex items-start gap-2 rounded-panel bg-subtle px-3 py-2 text-caption text-fg-2">
+              <Info
+                aria-hidden="true"
+                className="mt-0.5 size-3.5 shrink-0"
+                strokeWidth={1.5}
+              />
+              <span>
+                {t("sessionManager.exportReaderNotice", {
+                  defaultValue:
+                    "CC Switch 格式不展开工具参数和输出，也不写入系统消息和模型标签；工具步骤只保留摘要。",
+                })}
+              </span>
+            </p>
+          )}
+
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-body font-medium text-fg-1">
+                {t("sessionManager.exportContentHeading", {
+                  defaultValue: "内容",
+                })}
+              </span>
+              <button
+                type="button"
+                onClick={resetContentOptions}
+                disabled={contentIsDefault}
+                className="rounded-[2px] text-caption text-fg-2 underline decoration-border-strong underline-offset-[3px] transition-colors hover:text-fg-1 hover:decoration-fg-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-40 disabled:no-underline"
+              >
+                {t("sessionManager.exportOptionsReset", {
+                  defaultValue: "恢复默认",
+                })}
+              </button>
+            </div>
+            <div className="overflow-hidden rounded-panel border border-border bg-surface">
+              {visibleContentOptions.map((option) => (
+                <OptionRow
+                  key={option.key}
+                  id={`session-export-option-${option.key}`}
+                  label={t(option.labelKey, { defaultValue: option.label })}
+                  description={t(option.descriptionKey, {
+                    defaultValue: option.description,
+                  })}
+                  checked={options[option.key]}
+                  onCheckedChange={(checked) =>
+                    updateOption(option.key, checked)
+                  }
+                />
+              ))}
+            </div>
+            <p className="text-caption text-fg-3">
+              {t("sessionManager.exportRememberedHint", {
+                defaultValue: "选择会沿用到下次导出。",
               })}
-              checked={options.includeThinking}
-              onCheckedChange={(checked) =>
-                updateOption("includeThinking", checked)
-              }
-            />
-            {options.format === "session2md" && (
-              <>
-                <Option
-                  label={t("sessionManager.exportToolInputs", {
-                    defaultValue: "包含工具参数",
-                  })}
-                  checked={options.includeToolInputs}
-                  onCheckedChange={(checked) =>
-                    updateOption("includeToolInputs", checked)
-                  }
-                />
-                <Option
-                  label={t("sessionManager.exportToolOutputs", {
-                    defaultValue: "包含工具输出",
-                  })}
-                  checked={options.includeToolOutputs}
-                  onCheckedChange={(checked) =>
-                    updateOption("includeToolOutputs", checked)
-                  }
-                />
-                <Option
-                  label={t("sessionManager.exportSystem", {
-                    defaultValue: "包含系统消息",
-                  })}
-                  checked={options.includeSystem}
-                  onCheckedChange={(checked) =>
-                    updateOption("includeSystem", checked)
-                  }
-                />
-                <Option
-                  label={t("sessionManager.exportModel", {
-                    defaultValue: "包含模型标签",
-                  })}
-                  checked={options.includeModel}
-                  onCheckedChange={(checked) =>
-                    updateOption("includeModel", checked)
-                  }
-                />
-              </>
-            )}
+            </p>
           </div>
         </div>
 
         <DialogFooter>
           <Button
-            variant="ghost"
-            onClick={() => onOpenChange(false)}
-            disabled={exporting || building}
+            variant="outline"
+            onClick={() => handleOpenChange(false)}
+            disabled={exporting}
           >
             {t("common.cancel", { defaultValue: "取消" })}
           </Button>
           <Button
             variant="default"
             onClick={() => void runExport()}
-            disabled={exporting || building || !session}
+            disabled={exporting || !session}
+            aria-busy={exporting}
           >
-            {t("sessionManager.export", { defaultValue: "导出" })}
+            {exporting && (
+              <Loader2 aria-hidden="true" className="size-4 animate-spin" />
+            )}
+            {exporting
+              ? t("sessionManager.exporting", { defaultValue: "导出中..." })
+              : t("sessionManager.export", { defaultValue: "导出" })}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -246,22 +362,39 @@ export function SessionExportDialog({
   );
 }
 
-function Option({
+function OptionRow({
+  id,
   label,
+  description,
   checked,
   onCheckedChange,
 }: {
+  id: string;
   label: string;
+  description: string;
   checked: boolean;
   onCheckedChange: (checked: boolean) => void;
 }) {
   return (
-    <label className="flex cursor-pointer items-center gap-2 text-body text-fg-1">
+    <label className="flex cursor-pointer items-start gap-2.5 border-t border-border px-3 py-2 first:border-t-0 hover:bg-subtle">
       <Checkbox
+        className="mt-0.5"
         checked={checked}
+        aria-labelledby={`${id}-label`}
+        aria-describedby={`${id}-description`}
         onCheckedChange={(value) => onCheckedChange(value === true)}
       />
-      {label}
+      <span className="min-w-0">
+        <span id={`${id}-label`} className="block text-body text-fg-1">
+          {label}
+        </span>
+        <span
+          id={`${id}-description`}
+          className="mt-0.5 block text-caption text-fg-2"
+        >
+          {description}
+        </span>
+      </span>
     </label>
   );
 }

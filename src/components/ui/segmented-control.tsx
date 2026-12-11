@@ -42,7 +42,7 @@ export function SegmentedControl<T extends string>({
             aria-pressed={active}
             onClick={() => onValueChange(item.value)}
             className={cn(
-              "inline-flex flex-1 items-center justify-center gap-1.5 rounded-[8px] px-2.5 text-caption transition-colors",
+              "inline-flex flex-1 items-center justify-center gap-1.5 rounded-[8px] px-2.5 text-caption transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
               active
                 ? "bg-surface text-fg-1 shadow-v7-sm"
                 : "text-fg-2 hover:text-fg-1",

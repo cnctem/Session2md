@@ -851,7 +851,6 @@ export function SessionManagerPage({
         open={exportOpen}
         onOpenChange={setExportOpen}
         session={selected}
-        building={false}
         onExport={async (format, options) => {
           if (!selected) return;
           const markdown = await buildExport(format, options);

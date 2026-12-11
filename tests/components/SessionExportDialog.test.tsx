@@ -1,6 +1,10 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { SessionExportDialog } from "@/components/sessions/SessionExportDialog";
+import {
+  SessionExportDialog,
+  type SessionExportFormat,
+  type SessionExportOptions,
+} from "@/components/sessions/SessionExportDialog";
 import type { SessionMeta } from "@/types";
 
 const SESSION: SessionMeta = {
@@ -16,13 +20,23 @@ const SESSION: SessionMeta = {
 
 const OPTIONS_STORAGE_KEY = "session2md.export.options";
 
-const renderDialog = (onExport = vi.fn().mockResolvedValue(undefined)) =>
+type ExportHandler = (
+  format: SessionExportFormat,
+  options: SessionExportOptions,
+) => Promise<void>;
+
+const readStoredOptions = () =>
+  JSON.parse(window.localStorage.getItem(OPTIONS_STORAGE_KEY) ?? "{}");
+
+const renderDialog = (
+  onExport: ExportHandler = vi.fn().mockResolvedValue(undefined),
+  onOpenChange: (open: boolean) => void = vi.fn(),
+) =>
   render(
     <SessionExportDialog
       open
-      onOpenChange={() => undefined}
+      onOpenChange={onOpenChange}
       session={SESSION}
-      building={false}
       onExport={onExport}
     />,
   );
@@ -36,7 +50,17 @@ describe("SessionExportDialog", () => {
     const onExport = vi.fn().mockResolvedValue(undefined);
     const view = renderDialog(onExport);
 
+    expect(screen.getByText("markdown 文档布局契约")).toBeInTheDocument();
+    expect(screen.getByText("Runtime contract")).toBeInTheDocument();
+
     fireEvent.click(screen.getByRole("checkbox", { name: "包含思考内容" }));
+    await waitFor(() =>
+      expect(readStoredOptions()).toMatchObject({
+        format: "session2md",
+        includeThinking: true,
+      }),
+    );
+
     fireEvent.click(screen.getByRole("button", { name: "导出" }));
 
     await waitFor(() =>
@@ -45,9 +69,6 @@ describe("SessionExportDialog", () => {
         expect.objectContaining({ includeThinking: true }),
       ),
     );
-    expect(
-      JSON.parse(window.localStorage.getItem(OPTIONS_STORAGE_KEY) ?? "{}"),
-    ).toMatchObject({ format: "session2md", includeThinking: true });
 
     view.unmount();
     renderDialog();
@@ -55,5 +76,106 @@ describe("SessionExportDialog", () => {
     expect(
       screen.getByRole("checkbox", { name: "包含思考内容" }),
     ).toBeChecked();
+  });
+
+  it("keeps initial focus outside the dialog", () => {
+    renderDialog();
+
+    const dialog = screen.getByRole("dialog");
+    expect(dialog.contains(document.activeElement)).toBe(false);
+  });
+
+  it("only offers thinking for the CC Switch format", async () => {
+    const onExport = vi.fn().mockResolvedValue(undefined);
+    renderDialog(onExport);
+
+    expect(
+      screen.getByRole("checkbox", { name: "包含工具参数" }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "CC Switch（按轮次）" }),
+    );
+
+    expect(
+      screen.queryByRole("checkbox", { name: "包含工具参数" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByText(/CC Switch 格式不展开工具参数和输出/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("checkbox", { name: "包含思考内容" }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("checkbox", { name: "包含思考内容" }));
+    fireEvent.click(screen.getByRole("button", { name: "导出" }));
+
+    await waitFor(() =>
+      expect(onExport).toHaveBeenCalledWith(
+        "reader",
+        expect.objectContaining({ includeThinking: true }),
+      ),
+    );
+  });
+
+  it("resets the content options to their defaults", async () => {
+    renderDialog();
+
+    const toolInputs = screen.getByRole("checkbox", { name: "包含工具参数" });
+    const reset = screen.getByRole("button", { name: "恢复默认" });
+
+    expect(reset).toBeDisabled();
+    fireEvent.click(toolInputs);
+    expect(toolInputs).toBeChecked();
+    expect(reset).toBeEnabled();
+
+    fireEvent.click(reset);
+
+    expect(toolInputs).not.toBeChecked();
+    expect(reset).toBeDisabled();
+    await waitFor(() =>
+      expect(readStoredOptions()).toMatchObject({ includeToolInputs: false }),
+    );
+  });
+
+  it("locks the dialog while the export is in flight", async () => {
+    let resolveExport: () => void = () => undefined;
+    const onExport = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveExport = resolve;
+        }),
+    );
+    const onOpenChange = vi.fn();
+    renderDialog(onExport, onOpenChange);
+
+    fireEvent.click(screen.getByRole("button", { name: "导出" }));
+
+    expect(
+      await screen.findByRole("button", { name: /导出中/ }),
+    ).toBeDisabled();
+    expect(screen.getByRole("button", { name: "取消" })).toBeDisabled();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(onOpenChange).not.toHaveBeenCalledWith(false);
+
+    resolveExport();
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "导出" })).toBeEnabled(),
+    );
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it("stays open when the export fails", async () => {
+    const onExport = vi.fn().mockRejectedValue(new Error("save failed"));
+    const onOpenChange = vi.fn();
+    renderDialog(onExport, onOpenChange);
+
+    fireEvent.click(screen.getByRole("button", { name: "导出" }));
+
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "导出" })).toBeEnabled(),
+    );
+    expect(onOpenChange).not.toHaveBeenCalledWith(false);
+    expect(screen.getByText("Runtime contract")).toBeInTheDocument();
   });
 });
