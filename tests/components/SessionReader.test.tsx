@@ -1150,7 +1150,7 @@ describe("SessionReader", () => {
     fireEvent.click(chip);
     expect(onCopy).toHaveBeenCalledWith(
       "claude resume",
-      "已复制恢复命令。这个平台暂不支持一键恢复，请在项目目录下粘贴到终端运行",
+      "已复制恢复命令, 请粘贴到终端运行",
     );
   });
 

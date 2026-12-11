@@ -1270,7 +1270,7 @@
     "noArchiveMatches": "沒有符合此封存狀態的工作階段",
     "rowTimes": "最近活躍 {{last}} · 建立 {{created}}",
     "copyResumeFor": "複製「{{title}}」的繼續指令",
-    "resumeCopiedNoLaunch": "已複製繼續指令。這個平台暫不支援一鍵繼續，請在專案目錄下貼到終端機執行",
+    "resumeCopiedNoLaunch": "已複製繼續指令, 請貼到終端機執行",
     "moreFor": "{{title}} 的更多操作",
     "copySessionId": "複製工作階段 ID",
     "sessionIdCopied": "已複製工作階段 ID",

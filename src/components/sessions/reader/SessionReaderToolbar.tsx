@@ -259,8 +259,7 @@ export const SessionReaderToolbar = memo(function SessionReaderToolbar({
                   onCopy(
                     command,
                     t("sessionManager.resumeCopiedNoLaunch", {
-                      defaultValue:
-                        "已复制恢复命令。这个平台暂不支持一键恢复，请在项目目录下粘贴到终端运行",
+                      defaultValue: "已复制恢复命令, 请粘贴到终端运行",
                     }),
                   )
                 }

@@ -1269,7 +1269,7 @@
     "noArchiveMatches": "没有符合此归档状态的会话",
     "rowTimes": "最近活跃 {{last}} · 创建 {{created}}",
     "copyResumeFor": "复制「{{title}}」的恢复命令",
-    "resumeCopiedNoLaunch": "已复制恢复命令。这个平台暂不支持一键恢复，请在项目目录下粘贴到终端运行",
+    "resumeCopiedNoLaunch": "已复制恢复命令, 请粘贴到终端运行",
     "moreFor": "{{title}} 的更多操作",
     "copySessionId": "复制会话 ID",
     "sessionIdCopied": "已复制会话 ID",

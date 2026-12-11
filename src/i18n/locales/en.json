@@ -1269,7 +1269,7 @@
     "noArchiveMatches": "No sessions match this archive status.",
     "rowTimes": "Last active {{last}} · Created {{created}}",
     "copyResumeFor": "Copy the resume command for “{{title}}”",
-    "resumeCopiedNoLaunch": "Resume command copied. One-click resume isn’t available on this platform; paste it into a terminal in the project folder.",
+    "resumeCopiedNoLaunch": "Resume command copied, paste it into a terminal to run.",
     "moreFor": "More actions for {{title}}",
     "copySessionId": "Copy session ID",
     "sessionIdCopied": "Session ID copied",

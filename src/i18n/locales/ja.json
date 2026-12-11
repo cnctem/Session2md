@@ -1269,7 +1269,7 @@
     "noArchiveMatches": "このアーカイブ状態に一致するセッションはありません。",
     "rowTimes": "最終アクティブ {{last}} ・作成 {{created}}",
     "copyResumeFor": "「{{title}}」の再開コマンドをコピー",
-    "resumeCopiedNoLaunch": "再開コマンドをコピーしました。このプラットフォームではワンクリック再開に対応していないため、プロジェクトのディレクトリでターミナルに貼り付けて実行してください",
+    "resumeCopiedNoLaunch": "再開コマンドをコピーしました。ターミナルに貼り付けて実行してください",
     "moreFor": "{{title}} のその他の操作",
     "copySessionId": "セッション ID をコピー",
     "sessionIdCopied": "セッション ID をコピーしました",
