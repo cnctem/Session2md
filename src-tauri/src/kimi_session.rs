@@ -32,6 +32,9 @@ pub(crate) struct RequestIndex {
     agent: Option<String>,
     step: Option<Step>,
     messages: HashMap<String, RequestInfo>,
+    /// Completed step metadata keyed by step uuid. Legacy wires have no committed
+    /// message to join on, so their loop events read the model back from here.
+    steps: HashMap<String, RequestInfo>,
 }
 
 pub(crate) fn timestamp_ms(value: &Value) -> Option<i64> {
@@ -135,10 +138,6 @@ impl RequestIndex {
                             return;
                         }
                         let step = self.step.take().unwrap_or_default();
-                        let Some(id) = event["messageId"].as_str().filter(|id| !id.is_empty())
-                        else {
-                            return;
-                        };
                         let first_token_ms = duration_ms(&event["llmFirstTokenLatencyMs"]);
                         // step.end can be delayed by tool execution. Prefer the native request
                         // durations, which exclude tools, hooks, and client idle time.
@@ -153,6 +152,23 @@ impl RequestIndex {
                         let latency_ms = native_latency
                             .or_else(|| estimated_latency_ms(step.request_ms?, end_ms?))
                             .unwrap_or(0);
+                        // Legacy wires keep everything in loop events, so remember the finished
+                        // step for the reader even when it has no committed message to join.
+                        if !step.uuid.is_empty() {
+                            self.steps.insert(
+                                step.uuid.clone(),
+                                RequestInfo {
+                                    model: step.model.clone(),
+                                    latency_ms,
+                                    first_token_ms,
+                                    request_ms: step.request_ms,
+                                },
+                            );
+                        }
+                        let Some(id) = event["messageId"].as_str().filter(|id| !id.is_empty())
+                        else {
+                            return;
+                        };
                         // A fork can repeat a step without the original request events.
                         let info = self.messages.entry(id.into()).or_default();
                         info.model = step.model.or_else(|| info.model.take());
@@ -173,6 +189,12 @@ impl RequestIndex {
 
     pub fn get(&self, meta: &Value) -> Option<&RequestInfo> {
         self.messages.get(meta["messageId"].as_str()?)
+    }
+
+    /// Model/timing of a finished loop step. Legacy wires have no projected message
+    /// meta, so their `content.part` / `tool.call` records read it from here.
+    pub fn for_step(&self, uuid: &str) -> Option<&RequestInfo> {
+        self.steps.get(uuid)
     }
 
     pub fn model<'a>(&'a self, meta: &'a Value) -> Option<&'a str> {
@@ -216,6 +238,9 @@ mod tests {
         assert_eq!(index.model(&meta), Some("retry-model"));
         let info = index.get(&meta).unwrap();
         assert_eq!((info.latency_ms, info.first_token_ms), (2_000, Some(300)));
+        let step = index.for_step("step").unwrap();
+        assert_eq!(step.model.as_deref(), Some("retry-model"));
+        assert_eq!((step.latency_ms, step.first_token_ms), (2_000, Some(300)));
         assert_eq!(
             index.model(&json!({"messageId":"unrelated","model":{"model":"agent-loop"}})),
             None
@@ -224,6 +249,19 @@ mod tests {
             index.model(&json!({"model":{"model":"legacy-real-model"}})),
             Some("legacy-real-model")
         );
+    }
+
+    #[test]
+    fn kimi_step_metadata_survives_without_a_committed_message_id() {
+        let mut index = RequestIndex::default();
+        start(&mut index);
+        index.observe(&loop_event(
+            1_700_000_005_000,
+            json!({"type":"step.end","uuid":"step","llmFirstTokenLatencyMs":400,"llmStreamDurationMs":600}),
+        ));
+        let step = index.for_step("step").unwrap();
+        assert_eq!(step.model.as_deref(), Some("first-model"));
+        assert_eq!(step.latency_ms, 1_000);
     }
 
     #[test]
