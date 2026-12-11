@@ -1,4 +1,4 @@
-import { ArrowLeft, FileDown, Settings, SlidersHorizontal } from "lucide-react";
+import { ArrowLeft, Settings, SlidersHorizontal } from "lucide-react";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
@@ -124,8 +124,29 @@ function App() {
   return (
     <div className="flex h-screen min-h-0 flex-col overflow-hidden bg-background text-foreground">
       <header className="flex h-14 shrink-0 items-center gap-3 border-b px-5">
-        <div className="flex size-7 items-center justify-center rounded-md bg-primary text-primary-foreground">
-          <FileDown className="size-4" />
+        <div className="flex size-7 items-center justify-center rounded-md bg-[#0e766e]">
+          {/* 纸面与折角用实色填充（无描边），下载箭头仍是描边 */}
+          <svg
+            viewBox="0 0 24 24"
+            className="size-4"
+            fill="none"
+            aria-hidden="true"
+          >
+            <path
+              d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"
+              fill="#f8fafc"
+            />
+            <path d="M15 2H14V6A2 2 0 0 0 16 8H20V7Z" fill="#98f6e4" />
+            <g
+              stroke="#f97316"
+              strokeWidth={2}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M12 18v-6" />
+              <path d="m9 15 3 3 3-3" />
+            </g>
+          </svg>
         </div>
         <h1 className="text-sm font-semibold">Session2md</h1>
         <span className="text-muted-foreground">/</span>
