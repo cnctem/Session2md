@@ -336,6 +336,22 @@ describe("SessionReader", () => {
     expect(region).toHaveTextContent("还有 76 行");
   });
 
+  it("所有工具调用都展示「参数」区：Bash 的标题就是命令时也保留 JSON 参数", () => {
+    renderReader("claude", fixtures.claude);
+    fireEvent.click(
+      screen.getAllByRole("button", { name: /^展开执行过程/ })[0],
+    );
+    // 成功的 Bash(cargo build)：标题即命令，仍给出「参数」区
+    fireEvent.click(stepButton(/Bash\(cargo build\)/));
+    const region = screen.getByRole("region", { name: /Bash\(cargo build\)/ });
+    const params = within(region).getByRole("button", { name: "参数" });
+    expect(params).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(params);
+    expect(
+      within(region).getByText(/"command": "cargo build"/),
+    ).toBeInTheDocument();
+  });
+
   it("参数超过预览上限的 shell 命令：显示「参数」区并按需取完整命令", async () => {
     const longCommand = `echo ${"x".repeat(560)} && echo LONG_COMMAND_TAIL`;
     const fullInput = JSON.stringify({ command: longCommand });
@@ -1257,7 +1273,7 @@ describe("SessionReader", () => {
     });
     expect(within(writeRegion).queryByText("改动")).not.toBeInTheDocument();
 
-    // 3. <= 400 字的多行 CommandLine 展示完整代码块，且不重复展示 JSON 参数区
+    // 3. <= 400 字的多行 CommandLine 展示完整代码块，同时保留 JSON 参数区
     fireEvent.click(stepButton(/运行 export FOO=1…/));
     const cmdRegion = screen.getByRole("region", {
       name: /运行 export FOO=1…/,
@@ -1265,7 +1281,12 @@ describe("SessionReader", () => {
     expect(
       within(cmdRegion).getByText(/cargo test --lib agy/),
     ).toBeInTheDocument();
-    expect(within(cmdRegion).queryByText("参数")).not.toBeInTheDocument();
+    const cmdParams = within(cmdRegion).getByRole("button", { name: "参数" });
+    expect(cmdParams).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(cmdParams);
+    expect(
+      within(cmdRegion).getByText(/WaitMsBeforeAsync/),
+    ).toBeInTheDocument();
 
     // 4. 无命令字段的 shell 工具（manage_task）保留可展开的「参数」区
     fireEvent.click(stepButton(/运行 conv-1\/task-8/));

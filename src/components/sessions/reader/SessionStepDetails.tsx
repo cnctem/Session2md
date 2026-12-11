@@ -345,9 +345,9 @@ export interface SessionStepDetailsProps {
 }
 
 /**
- * 步骤展开区（规则 6、7）：参数（没有结果或命令被截断时展开；成功有结果时折叠在「参数」下；
- * shell 显示完整命令）、改动、输出预览 + 显示全部、结果图片、落盘路径。结果引出符随风格：
- * tree / box / none。
+ * 步骤展开区（规则 6、7）：参数（所有调用都有，以代码块展示；没有结果或完整命令被截断时
+ * 默认展开，shell 的完整命令另用代码块补全）、改动、输出预览 + 显示全部、结果图片、落盘路径。
+ * 结果引出符随风格：tree / box / none。
  */
 export const SessionStepDetails = memo(function SessionStepDetails({
   step,
@@ -366,13 +366,10 @@ export const SessionStepDetails = memo(function SessionStepDetails({
   const showCommand = Boolean(
     hasCommand && command!.trim() !== call?.title.trim(),
   );
-  // shell 一般直接显示完整命令；参数超过预览上限或不含命令字段（如 manage_task）时给出「参数」区
+  // 所有调用都给出「参数」区（shell 被标题截断的完整命令另外用代码块补全）
   const shellTruncated =
     call?.kind === "shell" && call.inputPreview.length < call.inputTotalLen;
-  const hasParams =
-    Boolean(call) &&
-    call!.inputPreview.trim() !== "" &&
-    (call!.kind !== "shell" || !hasCommand || shellTruncated);
+  const hasParams = Boolean(call) && call!.inputPreview.trim() !== "";
 
   const output = result && (result.preview || result.totalLen > 0) && (
     <BlockText
