@@ -312,6 +312,13 @@ describe("SessionReader", () => {
       );
       expect(stepButton(/运行 df -h \//)).toBeInTheDocument();
     });
+
+    it("品牌色来源沿用 generic 版式，只替换强调色", () => {
+      const { container } = renderReader("qoder", fixtures.generic);
+      expect(
+        container.querySelector('[data-reader-style="generic"]'),
+      ).toHaveStyle({ "--reader-accent": "var(--agent-qoder)" });
+    });
   });
 
   it("失败步骤随执行过程折叠，展开后详情默认收起、预览 12 行", () => {

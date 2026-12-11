@@ -337,6 +337,13 @@ input[type="password"]::-ms-clear {
     --agent-pi: #7c3aed;
     /* 兜底 Agent 跟随主题蓝：--action-text 与 --primary 同色号（hsl(210 100% 56%)） */
     --agent-generic: var(--action-text);
+    /* 品牌强调色：版式仍沿用 generic，只换强调色；浅色用品牌原文色号 */
+    --agent-dsh: #5370ff;
+    --agent-workbuddy: #28b894;
+    --agent-kimi: #0a7aff;
+    --agent-openclaw: #ea5122;
+    --agent-mcode: #ff6452;
+    --agent-qoder: #255a41;
     --diff-add-bg: var(--success-soft);
     --diff-del-bg: var(--danger-soft);
     --shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.06);
@@ -400,6 +407,13 @@ input[type="password"]::-ms-clear {
     --agent-pi: #c4b5fd;
     /* 兜底 Agent 跟随主题蓝：--action-text 与 --primary 同色号（hsl(210 100% 54%)） */
     --agent-generic: var(--action-text);
+    /* 深色下按同色相提亮到 ≥4.5:1（对 #1c1c1e / #2e2e33）；原本够亮的沿用原文色号 */
+    --agent-dsh: #778eff;
+    --agent-workbuddy: #28b894;
+    --agent-kimi: #3d96ff;
+    --agent-openclaw: #ee704a;
+    --agent-mcode: #ff6452;
+    --agent-qoder: #45a879;
     --diff-add-bg: var(--success-soft);
     --diff-del-bg: var(--danger-soft);
     --shadow-sm:

@@ -5,7 +5,8 @@ import type { SessionAppId } from "../utils";
  * 会话阅读页的 Agent 风格配置。
  *
  * 五家 Agent 共用同一套版式骨架，只用这份配置区分符号、动作叫法、主题色和合并规则；
- * 没有专属配置的来源（Hermes / OpenClaw / Grok Build / MiniMax Code）一律用 generic。
+ * 没有专属版式的来源一律用 generic，其中 dsh / WorkBuddy / Kimi / OpenClaw /
+ * MiniMax Code / Qoder 只覆盖品牌强调色（PROVIDER_ACCENT_VARS），版式不变。
  * 主题色只用于提问竖条和助手 glyph，正文保持中性（决策 D4）。
  */
 
@@ -227,11 +228,29 @@ export const AGENT_READER_STYLES: Readonly<
   Record<ReaderStyleId, AgentReaderStyle>
 > = { claude, codex, gemini, opencode, pi, generic };
 
-/** 按会话来源取风格；没有专属配置的来源映射到 generic */
+/**
+ * 只换品牌强调色、版式沿用 generic 的来源。变量在 index.css 的 :root / .dark
+ * 各定义一份；新增来源时改这里 + 两处变量即可，不必复制整份 style。
+ */
+const PROVIDER_ACCENT_VARS: Readonly<Record<string, string>> = {
+  dsh: "--agent-dsh",
+  workbuddy: "--agent-workbuddy",
+  kimi: "--agent-kimi",
+  openclaw: "--agent-openclaw",
+  mcode: "--agent-mcode",
+  qoder: "--agent-qoder",
+};
+
+/** 按会话来源取风格；没有专属版式的来源用 generic，品牌色来源只替换 accentVar */
 export const getAgentReaderStyle = (
   providerId: string | null | undefined,
-): AgentReaderStyle =>
-  providerId &&
-  Object.prototype.hasOwnProperty.call(AGENT_READER_STYLES, providerId)
-    ? AGENT_READER_STYLES[providerId as ReaderStyleId]
+): AgentReaderStyle => {
+  if (!providerId) return AGENT_READER_STYLES.generic;
+  if (Object.prototype.hasOwnProperty.call(AGENT_READER_STYLES, providerId)) {
+    return AGENT_READER_STYLES[providerId as ReaderStyleId];
+  }
+  const accentVar = PROVIDER_ACCENT_VARS[providerId];
+  return accentVar
+    ? { ...AGENT_READER_STYLES.generic, accentVar }
     : AGENT_READER_STYLES.generic;
+};
