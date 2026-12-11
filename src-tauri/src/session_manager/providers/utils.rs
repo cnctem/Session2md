@@ -99,6 +99,32 @@ impl FileParseCache {
     where
         F: Fn(&Path) -> io::Result<Option<SessionMeta>>,
     {
+        self.scan_entries(files, |path, _| parse(path), status)
+    }
+
+    /// 与 [`Self::scan_with_status`] 相同，但把本轮扫描状态交给解析器。
+    /// Pi 的解析函数需要把权限/读取失败写进 `ScanStatus`（不完整扫描时索引不清理）。
+    pub(crate) fn scan_with_status_and_parser<F>(
+        &self,
+        files: Vec<PathBuf>,
+        parse: F,
+        status: &mut ScanStatus,
+    ) -> Vec<SessionMeta>
+    where
+        F: Fn(&Path, &mut ScanStatus) -> io::Result<Option<SessionMeta>>,
+    {
+        self.scan_entries(files, parse, status)
+    }
+
+    fn scan_entries<F>(
+        &self,
+        files: Vec<PathBuf>,
+        parse: F,
+        status: &mut ScanStatus,
+    ) -> Vec<SessionMeta>
+    where
+        F: Fn(&Path, &mut ScanStatus) -> io::Result<Option<SessionMeta>>,
+    {
         // 锁中毒（上次扫描 panic）时丢掉旧缓存重来，不影响本次结果
         let mut previous = match self.entries.lock() {
             Ok(mut guard) => std::mem::take(&mut *guard),
@@ -122,7 +148,7 @@ impl FileParseCache {
             };
             let meta = match previous.remove(&path) {
                 Some(entry) if entry.modified == modified && entry.len == len => entry.meta,
-                _ => match parse(&path) {
+                _ => match parse(&path, status) {
                     Ok(meta) => meta,
                     // 读不了（权限、被占用等）不缓存：否则恢复读取后文件没变，
                     // 会一直命中「没有会话」，直到文件改动或重启

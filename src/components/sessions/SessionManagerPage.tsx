@@ -92,6 +92,17 @@ const readGroupMode = (): GroupMode => {
   }
 };
 
+/** Start index warmup once the first list scan and its first paint are done. */
+const scheduleWhenIdle = (callback: () => void) => {
+  if (typeof window === "undefined") return () => undefined;
+  if (typeof window.requestIdleCallback === "function") {
+    const handle = window.requestIdleCallback(callback, { timeout: 2000 });
+    return () => window.cancelIdleCallback(handle);
+  }
+  const handle = window.setTimeout(callback, 0);
+  return () => window.clearTimeout(handle);
+};
+
 const matchesQuery = (session: SessionMeta, query: string) => {
   if (!query) return true;
   const needle = query.trim().toLowerCase();
@@ -168,16 +179,30 @@ export function SessionManagerPage({
     }
   }, [groupMode]);
 
-  // Warm the content index once so switching to body search is fast.
+  // Warm the content index once so switching to body search is fast. Wait for
+  // the list scan to finish: sync_session_index reuses RECENT_SCAN, otherwise
+  // startup scans every provider twice.
   useEffect(() => {
     if (indexSyncStarted.current || !settings) return;
     if (settings.sessionContentSearchEnabled === false) return;
-    indexSyncStarted.current = true;
-    void sessionsApi
-      .syncContentIndex()
-      .then(setIndexStatus)
-      .catch(() => undefined);
-  }, [settings]);
+    if (!sessionsQuery.isSuccess || sessionsQuery.isFetching) return;
+
+    let cancelled = false;
+    const cancel = scheduleWhenIdle(() => {
+      if (cancelled || indexSyncStarted.current) return;
+      indexSyncStarted.current = true;
+      void sessionsApi
+        .syncContentIndex()
+        .then((status) => {
+          if (!cancelled) setIndexStatus(status);
+        })
+        .catch(() => undefined);
+    });
+    return () => {
+      cancelled = true;
+      cancel();
+    };
+  }, [settings, sessionsQuery.isFetching, sessionsQuery.isSuccess]);
 
   useEffect(() => {
     let dispose: (() => void) | undefined;
@@ -412,15 +437,28 @@ export function SessionManagerPage({
             }),
           );
         }
-        if (
-          selected &&
-          targets.some((target) => getSessionKey(target) === selectedKey)
-        ) {
+        const deletedKeys = new Set(
+          results
+            .filter((result) => result.success)
+            .map((result) => getSessionKey(result)),
+        );
+        if (deletedKeys.size > 0) {
+          // Drop the deleted rows immediately; the refetch below reconciles
+          // with the filesystem in the background.
+          queryClient.setQueryData<SessionMeta[]>(
+            SESSION_QUERY_KEY,
+            (current) =>
+              current?.filter(
+                (session) => !deletedKeys.has(getSessionKey(session)),
+              ),
+          );
+        }
+        if (selectedKey && deletedKeys.has(selectedKey)) {
           setSelectedKey(null);
         }
         setCheckedKeys(new Set());
         setSelectionMode(false);
-        await queryClient.invalidateQueries({ queryKey: SESSION_QUERY_KEY });
+        void queryClient.invalidateQueries({ queryKey: SESSION_QUERY_KEY });
       } catch (error) {
         toast.error(
           t("sessionManager.deleteFailed", { defaultValue: "删除失败" }) +
@@ -431,7 +469,7 @@ export function SessionManagerPage({
         setDeleteTargets(null);
       }
     },
-    [queryClient, selected, selectedKey, t],
+    [queryClient, selectedKey, t],
   );
 
   const copy = useCallback(async (text: string, message: string) => {

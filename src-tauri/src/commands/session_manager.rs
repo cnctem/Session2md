@@ -11,9 +11,9 @@ use crate::session_manager::cache::chunk_ranges;
 use crate::session_manager::content::{self, BlockContent};
 use crate::session_manager::model::{ContentRef, ImageRef, TranscriptChunk};
 
-/// `list_sessions` returns everything the scanner found, minus providers the
-/// user hid in Session2md settings. Filtering happens after the scan so the
-/// scanner stays provider-agnostic.
+/// `list_sessions` returns providers the user has not hidden. The scanner
+/// already skips hidden providers; this post-filter stays as a defensive
+/// contract for callers that pass an unfiltered scan.
 fn filter_hidden(
     sessions: Vec<session_manager::SessionMeta>,
     hidden: &BTreeSet<String>,
@@ -29,12 +29,17 @@ fn filter_hidden(
 
 #[tauri::command]
 pub async fn list_sessions() -> Result<Vec<session_manager::SessionMeta>, String> {
-    let sessions = tauri::async_runtime::spawn_blocking(session_manager::scan_sessions)
-        .await
-        .map_err(|e| format!("Failed to scan sessions: {e}"))?;
+    // Load visibility first so hidden providers never start a scanner thread.
     let hidden = crate::session2md_settings::load_settings()
         .map(|settings| settings.hidden_providers)
         .unwrap_or_default();
+    let scan_hidden = hidden.clone();
+    let sessions = tauri::async_runtime::spawn_blocking(move || {
+        session_manager::scan_sessions_excluding(&scan_hidden)
+    })
+    .await
+    .map_err(|e| format!("Failed to scan sessions: {e}"))?;
+    // Keep the post-scan filter as a defensive contract for older callers.
     Ok(filter_hidden(sessions, &hidden))
 }
 

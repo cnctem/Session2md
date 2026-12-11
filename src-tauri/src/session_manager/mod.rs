@@ -11,7 +11,7 @@ pub mod terminal;
 
 use crate::sync_utils::MutexExt;
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
@@ -67,10 +67,23 @@ pub struct DeleteSessionOutcome {
 }
 
 pub fn scan_sessions() -> Vec<SessionMeta> {
-    let scan = scan_sessions_with_status();
+    scan_sessions_excluding(&BTreeSet::new())
+}
+
+/// Scan only the providers the user can see. Hidden providers are skipped
+/// before threads are spawned, so hiding a large source also speeds up startup
+/// and removes the need to scan it just to throw the results away.
+pub fn scan_sessions_excluding(hidden: &BTreeSet<String>) -> Vec<SessionMeta> {
+    let scan = scan_sessions_with_status(hidden);
     let sessions = scan.sessions.clone();
     *RECENT_SCAN.lock_recover() = Some((Instant::now(), scan));
     sessions
+}
+
+fn hidden_provider_ids() -> BTreeSet<String> {
+    crate::session2md_settings::load_settings()
+        .map(|settings| settings.hidden_providers)
+        .unwrap_or_default()
 }
 
 // The index request follows list_sessions. Reuse that scan once, including its
@@ -80,7 +93,13 @@ static RECENT_SCAN: LazyLock<Mutex<Option<(Instant, SessionScan)>>> =
 const SCAN_REUSE_WINDOW: Duration = Duration::from_secs(5);
 
 pub(crate) fn scan_for_index() -> SessionScan {
-    take_recent_scan(&RECENT_SCAN, Instant::now()).unwrap_or_else(scan_sessions_with_status)
+    let hidden = hidden_provider_ids();
+    let mut scan = take_recent_scan(&RECENT_SCAN, Instant::now())
+        .unwrap_or_else(|| scan_sessions_with_status(&hidden));
+    // Hidden providers are not scanned. Treat them as complete so the index
+    // drops their previously indexed rows instead of returning hidden hits.
+    scan.complete_providers.extend(hidden);
+    scan
 }
 
 fn take_recent_scan(
@@ -98,7 +117,7 @@ pub(crate) struct SessionScan {
     pub complete_providers: HashSet<String>,
 }
 
-pub(crate) fn scan_sessions_with_status() -> SessionScan {
+pub(crate) fn scan_sessions_with_status(hidden: &BTreeSet<String>) -> SessionScan {
     use providers::utils::ScanStatus;
     type Scanner = fn(&mut ScanStatus) -> Vec<SessionMeta>;
     let scanners: [(&str, Scanner); 30] = [
@@ -117,7 +136,7 @@ pub(crate) fn scan_sessions_with_status() -> SessionScan {
         ("qoder", qoder::scan_sessions_with_status),
         // 以下来源的扫描还不报告读取失败，按完整处理
         ("kimi", |_| kimi::scan_sessions()),
-        ("dsh", |_| dsh::scan_sessions()),
+        ("dsh", dsh::scan_sessions_with_status),
         ("agy", |_| agy::scan_sessions()),
         ("workbuddy", |_| workbuddy::scan_sessions()),
         ("codebuddy", |_| codebuddy::scan_sessions()),
@@ -143,6 +162,7 @@ pub(crate) fn scan_sessions_with_status() -> SessionScan {
     std::thread::scope(|scope| {
         let handles: Vec<_> = scanners
             .into_iter()
+            .filter(|(provider, _)| !hidden.contains(*provider))
             .map(|(provider, scanner)| {
                 (
                     provider,
@@ -504,6 +524,17 @@ mod tests {
             take_recent_scan(&slot, now + SCAN_REUSE_WINDOW + Duration::from_secs(1)).is_none()
         );
         assert!(slot.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn hidden_providers_are_filtered_before_scanners_run() {
+        let hidden: BTreeSet<String> = crate::session2md_settings::SESSION_PROVIDER_IDS
+            .iter()
+            .map(|provider| (*provider).to_string())
+            .collect();
+        let scan = scan_sessions_with_status(&hidden);
+        assert!(scan.sessions.is_empty());
+        assert!(scan.complete_providers.is_empty());
     }
 
     fn write_codex_session(path: &Path, session_id: &str) {

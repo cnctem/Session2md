@@ -1,7 +1,8 @@
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
-use std::io::{BufRead, BufReader};
+use std::io::{self, BufRead, BufReader};
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
 use serde::Serialize;
 use serde_json::Value;
@@ -11,8 +12,8 @@ use crate::session_manager::{SessionMessage, SessionMeta};
 use super::pi_blocks::PiTranscript;
 use super::utils::for_each_jsonl_value;
 use super::utils::{
-    extract_text, parse_timestamp_to_ms, path_basename, truncate_summary, ScanStatus,
-    TITLE_MAX_CHARS,
+    extract_text, parse_timestamp_to_ms, path_basename, truncate_summary, FileParseCache,
+    ScanStatus, TITLE_MAX_CHARS,
 };
 use crate::session_manager::terminal::shell_escape;
 
@@ -20,6 +21,20 @@ const PROVIDER_ID: &str = "pi";
 pub(crate) const MAX_TREE_ENTRIES: usize = 500_000;
 const MAX_TREE_ID_BYTES: usize = 256;
 pub(crate) const MAX_SESSION_BYTES: u64 = 128 * 1024 * 1024;
+
+/// 列表元数据按 `(mtime, len)` 缓存；会话正文只在首次扫描或文件变化时读取。
+/// Pi 与 OMP 可能通过 `PI_CODING_AGENT_SESSION_DIR` 指向同一目录，缓存必须按
+/// dialect 分开，否则会把一条会话的 `providerId`/恢复命令串到另一个来源。
+static PI_PARSE_CACHE: LazyLock<FileParseCache> = LazyLock::new(FileParseCache::new);
+static OMP_PARSE_CACHE: LazyLock<FileParseCache> = LazyLock::new(FileParseCache::new);
+
+fn parse_cache_for(d: &Dialect) -> &'static FileParseCache {
+    if d.provider_id == "omp" {
+        &OMP_PARSE_CACHE
+    } else {
+        &PI_PARSE_CACHE
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SessionLayout {
@@ -302,20 +317,21 @@ fn scan_sessions_in_root_with_status(
 ) -> Vec<SessionMeta> {
     let mut files = Vec::new();
     collect_jsonl_files_with_status(root, layout, &mut files, true, status);
-    files
-        .into_iter()
-        .filter_map(|path| match parse_session_with_status(d, &path, status) {
-            Ok(session) => Some(session),
+    parse_cache_for(d).scan_with_status_and_parser(
+        files,
+        |path, parse_status| match parse_session_with_status(d, path, parse_status) {
+            Ok(session) => Ok(Some(session)),
             Err(error) => {
                 log::debug!(
                     "Skipping invalid {} session {}: {error}",
                     d.label,
                     path.display()
                 );
-                None
+                Err(io::Error::new(io::ErrorKind::InvalidData, error))
             }
-        })
-        .collect()
+        },
+        status,
+    )
 }
 
 pub fn load_messages(path: &Path) -> Result<Vec<SessionMessage>, String> {

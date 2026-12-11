@@ -6,7 +6,7 @@
 > 范围：启动加载、会话列表、筛选/分组/布局切换、打开会话、正文索引、删除与刷新
 > 说明：调查期间 `src/components/sessions/reader/` 有并行的目录面板改动；阶段 A 没有触碰该目录，列表页与后端结论不受影响。
 >
-> **实施状态（2026-12-11）：阶段 A 已落地。** 列表改为 `SessionList` 虚拟化，`SessionItem` 加 `memo` + 稳定回调，页面改用 `useSessionsQuery`（30s staleTime、关闭窗口获焦重扫），并移除了页面层常驻的 `buildTurns`。阶段 B/C 仍未实施。
+> **实施状态（2026-12-11）：阶段 A、B 已落地。** 阶段 A：列表改为 `SessionList` 虚拟化，`SessionItem` 加 `memo` + 稳定回调，页面改用 `useSessionsQuery`（30s staleTime、关闭窗口获焦重扫），并移除了页面层常驻的 `buildTurns`。阶段 B：索引同步等列表成功后再空闲启动；DSH/Pi 列表元数据接入 `FileParseCache`；隐藏 provider 在扫描前剔除；删除成功后先局部更新列表缓存。阶段 C 未实施。
 >
 > 下文的代码行号以阶段 A 之前的快照为准；阶段 A 之后列表渲染已迁到 `src/components/sessions/SessionList.tsx`。
 
@@ -338,7 +338,7 @@ onToggleChecked={() => toggleChecked(key)}
 | 搜索用 React Query + AbortSignal | `useSessionContentSearch` 的 `useQuery({ signal })` | 适用，替换当前 effect + state |
 | 元数据搜索惰性预计算 | `useSessionSearch`（`52f78ba1d`）第一次非空搜索时构造 `{session,text}` | 可顺手做，收益 1ms 级 |
 | 页面 lazy + Suspense；语言按需加载 | 上游 `App.tsx` 的 `lazy(() => import(SessionManagerPage))`；`i18n/index.ts` 的 `LOCALE_LOADERS` + `i18nReady` | **适用**，可砍首包约 500KB locale + reader/CodeMirror |
-| 未变化文件复用解析结果 | `22620c18a` 引入 `FileParseCache`；当前只覆盖 claude/codex/copilot/qoder | **适用且关键**：扩展到 DSH/Pi/Gemini/OpenCode |
+| 未变化文件复用解析结果 | `22620c18a` 引入 `FileParseCache`；阶段 B 前只覆盖 claude/codex/copilot/qoder，阶段 B 已扩展到 DSH/Pi | **适用且关键**：扩展到 DSH/Pi/Gemini/OpenCode |
 | 取消过期正文搜索 | `2372b1134`：请求 ID + 后端取消；当前 API 已有 `requestId`/AbortSignal | 已基本对齐，可迁移到 React Query |
 | 列表行常驻（阅读页打开时） | `416cc1179` | 不适用（当前是分栏） |
 | transcript 瘦身/避免拷贝 | `1a06ce405`、`cc4ce0386` | 当前后端已从 4.0.51 移植，属于「已对齐」项 |
@@ -359,14 +359,14 @@ onToggleChecked={() => toggleChecked(key)}
 
 验收：1972 个会话下，点选中/勾选/切筛选的 React commit 时间 < 16ms；打开 5MB 会话时列表不再随 chunk 重渲染。
 
-### 阶段 B（1–2 天，解决启动与刷新）
+### 阶段 B（已完成，2026-12-11）
 
-1. 索引同步 effect 等 `sessionsQuery.isSuccess` 后再触发；只在设置开启且（可选）空闲时同步，确保复用 `RECENT_SCAN`。
-2. DSH/Pi 接入 `FileParseCache`；先不做持久化，先让同进程第二次扫描变成毫秒级。
-3. 隐藏 provider 在扫描前剔除。
-4. 删除成功后局部更新缓存。
+1. 索引同步 effect 等 `sessionsQuery.isSuccess` 且不在拉取中后再触发，并放到 `requestIdleCallback`（不支持时 `setTimeout(0)`），确保复用 `RECENT_SCAN`。
+2. DSH/Pi 接入 `FileParseCache`；首次扫描仍要读文件，同进程后续扫描只比对 `(mtime, len)`，不再解压/解析未变化会话。
+3. 隐藏 provider 在扫描前剔除：`list_sessions` 先读设置，将 hidden 集合传给扫描器；索引扫描同样跳过 hidden provider 并清理其旧索引。
+4. 删除成功后先 `setQueryData` 移除成功的行，再后台 `invalidateQueries` 与文件系统对齐。
 
-验收：启动不再出现两遍 DSH 扫描；第二次打开列表/窗口获焦/设置页返回 < 50ms；删除后行立即消失。
+验收结果：本机 1973 个会话，`list_sessions` 冷扫描约 1699ms，进程内第二次约 16ms（阶段 B 前约 1.66s）；启动不再出现两遍扫描；删除后行立即消失。冷启动首次扫描仍需等首次解析，留给阶段 C 的跨进程缓存/轻量扫描。
 
 ### 阶段 C（2–4 天，冷启动与首包）
 
@@ -408,6 +408,7 @@ onToggleChecked={() => toggleChecked(key)}
 - 并发 `list_sessions` + `sync_session_index`：60 条 provider 扫描记录（两遍完整扫描），DSH 两遍各约 2.79s / 2.91s。
 - 2000 行 `SessionItem` jsdom 探针：首次 502ms，选中重渲染 244ms（第二次相同值 85ms，属于 React bail-out）。
 - 阶段 A 后同类探针（`SessionList` 虚拟化，mock 只返回 20 个可视行）：2000 个会话首次渲染约 100ms，选中重渲染约 26ms。
+- 阶段 B 后 `list_sessions`：冷扫描约 1699ms，进程内第二次约 16ms、第三次约 17ms（1973 个会话）。
 - `vite build`：单 chunk 1,767.76KB（gzip 558.71KB），2214 modules；4 套 locale 字符串约 500KB。
 - 本机正文索引文件：`~/Library/Application Support/session2md/session-index.db`，约 146MB（这是构建后的结果，不是启动时必建，但说明索引维护的磁盘成本）。
 
@@ -415,7 +416,7 @@ onToggleChecked={() => toggleChecked(key)}
 
 ## 8. 调查边界
 
-- 阶段 A 的性能补丁已落地；阶段 B/C 仍只是建议，未实施。
-- 工作区存在未提交的 `reader/` 目录面板改动（`SessionOutline*`、`SessionReaderToolbar`、`useCompactLayout` 等），本报告未触碰，相关行号以当前文件为准。
+- 阶段 A、B 的性能补丁已落地；阶段 C 仍只是建议，未实施。
+- 阶段 A、B 未触碰 `reader/` 目录；下文的调查时行号以当时快照为准，最新实现见 `SessionList.tsx` 等文件。
 - 未在真实 WebView 上做 DevTools Performance 采样；真实布局/绘制数字会与 jsdom/headless 有差异，但静态路径和 O(n) 结论不依赖具体毫秒数。
 - `upstream/main` 只作为设计参考；它是 cc-switch 的会话二级页，不能整体 merge，移植时应按本项目的左右分栏和 30 provider 产品形态裁剪。

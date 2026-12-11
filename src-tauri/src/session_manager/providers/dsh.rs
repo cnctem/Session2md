@@ -10,9 +10,13 @@ use std::{
     fs,
     io::Read,
     path::{Path, PathBuf},
+    sync::LazyLock,
 };
 
 const MAX_BYTES: u64 = 128 * 1024 * 1024;
+
+/// 列表页只需要元数据；正文只用于首次解析，缓存后按 `(mtime, len)` 复用。
+static PARSE_CACHE: LazyLock<utils::FileParseCache> = LazyLock::new(utils::FileParseCache::new);
 
 pub fn session_roots() -> Vec<PathBuf> {
     vec![crate::dsh_config::data_dir().join("sessions")]
@@ -98,46 +102,67 @@ fn files(root: &Path) -> Vec<PathBuf> {
 }
 
 pub fn scan_sessions() -> Vec<SessionMeta> {
-    scan(&session_roots()[0])
+    scan_sessions_with_status(&mut utils::ScanStatus::default())
 }
 
+pub(crate) fn scan_sessions_with_status(status: &mut utils::ScanStatus) -> Vec<SessionMeta> {
+    let Some(root) = session_roots().into_iter().next() else {
+        return Vec::new();
+    };
+    scan_with_status(&root, status)
+}
+
+fn scan_with_status(root: &Path, status: &mut utils::ScanStatus) -> Vec<SessionMeta> {
+    PARSE_CACHE.scan_with_status(files(root), |path| scan_session_file(root, path), status)
+}
+
+/// 只读元数据：解压/解析整份会话在首次扫描时不可避免，之后由 `PARSE_CACHE` 复用。
+fn scan_session_file(root: &Path, path: &Path) -> std::io::Result<Option<SessionMeta>> {
+    let data = read_session(path)
+        .map_err(|message| std::io::Error::new(std::io::ErrorKind::InvalidData, message))?;
+    let mut lines = data.split(|byte| *byte == b'\n');
+    let Some(header_line) = lines.next() else {
+        return Ok(None);
+    };
+    let header: Value = match serde_json::from_slice(header_line) {
+        Ok(header) => header,
+        Err(_) => return Ok(None),
+    };
+    if !matches!(header["type"].as_str(), Some("session" | "header")) {
+        return Ok(None);
+    }
+    let Some(id) = header["id"].as_str().filter(|id| !id.is_empty()) else {
+        return Ok(None);
+    };
+    let messages = match parse_messages(&data) {
+        Ok(messages) => messages,
+        Err(_) => return Ok(None),
+    };
+    let title = messages
+        .iter()
+        .find(|message| message.role == "user" && !message.injected)
+        .map(|message| utils::truncate_summary(&message.content, utils::TITLE_MAX_CHARS));
+    let deletable = header["origin"].as_str() != Some("subagent")
+        && path
+            .strip_prefix(root)
+            .is_ok_and(|relative| relative.components().count() == 3);
+    Ok(Some(SessionMeta {
+        can_delete: deletable,
+        provider_id: "dsh".into(),
+        session_id: id.to_string(),
+        title,
+        summary: None,
+        project_dir: header["cwd"].as_str().map(str::to_string),
+        created_at: header["createdAt"].as_i64(),
+        last_active_at: messages.iter().filter_map(|message| message.ts).max(),
+        source_path: Some(path.to_string_lossy().into_owned()),
+        resume_command: None,
+    }))
+}
+
+#[cfg(test)]
 fn scan(root: &Path) -> Vec<SessionMeta> {
-    files(root)
-        .into_iter()
-        .filter_map(|path| {
-            let data = read_session(&path).ok()?;
-            let mut lines = data.split(|byte| *byte == b'\n');
-            let header: Value = serde_json::from_slice(lines.next()?).ok()?;
-            if !matches!(header["type"].as_str(), Some("session" | "header")) {
-                return None;
-            }
-            let id = header["id"]
-                .as_str()
-                .filter(|id| !id.is_empty())?
-                .to_string();
-            let messages = parse_messages(&data).ok()?;
-            let title = messages
-                .iter()
-                .find(|message| message.role == "user" && !message.injected)
-                .map(|message| utils::truncate_summary(&message.content, utils::TITLE_MAX_CHARS));
-            let deletable = header["origin"].as_str() != Some("subagent")
-                && path
-                    .strip_prefix(root)
-                    .is_ok_and(|relative| relative.components().count() == 3);
-            Some(SessionMeta {
-                can_delete: deletable,
-                provider_id: "dsh".into(),
-                session_id: id,
-                title,
-                summary: None,
-                project_dir: header["cwd"].as_str().map(str::to_string),
-                created_at: header["createdAt"].as_i64(),
-                last_active_at: messages.iter().filter_map(|message| message.ts).max(),
-                source_path: Some(path.to_string_lossy().into_owned()),
-                resume_command: None,
-            })
-        })
-        .collect()
+    scan_with_status(root, &mut utils::ScanStatus::default())
 }
 
 pub fn load_messages(path: &Path) -> Result<Vec<SessionMessage>, String> {
