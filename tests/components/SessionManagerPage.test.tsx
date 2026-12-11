@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { initReactI18next } from "react-i18next";
 import i18n from "i18next";
@@ -17,6 +17,7 @@ import zh from "@/i18n/locales/zh.json";
 import { SessionManagerPage } from "@/components/sessions/SessionManagerPage";
 import { sessionsApi } from "@/lib/api";
 import { session2mdSettingsApi } from "@/lib/api/session2mdSettings";
+import { session2mdSettingsKey } from "@/lib/query/session2mdSettings";
 import {
   SESSION_DIRECTORY_IDS,
   type SessionProviderId,
@@ -114,11 +115,12 @@ const renderPage = (props: { initialSelectedKey?: string | null } = {}) => {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
-  return render(
+  const view = render(
     <QueryClientProvider client={client}>
       <SessionManagerPage {...props} />
     </QueryClientProvider>,
   );
+  return { ...view, client };
 };
 
 /** 模拟视口是否窄于阅读器隐藏「对话目录」的 lg 断点。 */
@@ -338,6 +340,114 @@ describe("SessionManagerPage", () => {
     await waitFor(() =>
       expect(sessionsApi.syncContentIndex).toHaveBeenCalledTimes(1),
     );
+  });
+
+  it("rebuilds the content index after body search is turned off and on", async () => {
+    const enabledSettings = {
+      ...settingsSnapshot([]),
+      sessionContentSearchEnabled: true,
+    };
+    vi.mocked(session2mdSettingsApi.get).mockResolvedValue(enabledSettings);
+    const user = userEvent.setup();
+    const { client } = renderPage();
+
+    await screen.findByText("Runtime contract");
+    await waitFor(() =>
+      expect(sessionsApi.syncContentIndex).toHaveBeenCalledTimes(1),
+    );
+
+    // 打开「搜索消息正文」，作为页面已经看到设置切换的观察点
+    await user.click(screen.getByRole("button", { name: "显示选项" }));
+    await user.click(
+      await screen.findByRole("menuitemcheckbox", { name: "搜索消息正文" }),
+    );
+    expect(
+      await screen.findByText("输入至少 2 个字符搜索消息正文"),
+    ).toBeInTheDocument();
+
+    // 关闭会删除索引：页面要忘掉「已经预热过」，并退出正文搜索
+    act(() =>
+      client.setQueryData(session2mdSettingsKey, {
+        ...enabledSettings,
+        sessionContentSearchEnabled: false,
+      }),
+    );
+    await waitFor(() =>
+      expect(
+        screen.queryByText("输入至少 2 个字符搜索消息正文"),
+      ).not.toBeInTheDocument(),
+    );
+
+    act(() => client.setQueryData(session2mdSettingsKey, enabledSettings));
+    await waitFor(() =>
+      expect(sessionsApi.syncContentIndex).toHaveBeenCalledTimes(2),
+    );
+  });
+
+  it("keeps temporary search state when an agent is hidden", async () => {
+    vi.mocked(sessionsApi.list).mockResolvedValue([SESSION, CODEX_SESSION]);
+    const user = userEvent.setup();
+    const { client } = renderPage();
+
+    await screen.findByText("Runtime contract");
+    const search = screen.getByRole("textbox", { name: "搜索会话" });
+    await user.type(search, "contract");
+
+    // 隐藏一个 Agent 只影响它的会话，不重置搜索等其他临时状态
+    act(() =>
+      client.setQueryData(session2mdSettingsKey, settingsSnapshot(["codex"])),
+    );
+    await waitFor(() =>
+      expect(screen.queryByText("Codex contract")).not.toBeInTheDocument(),
+    );
+    expect(search).toHaveValue("contract");
+    expect(screen.getByText("Runtime contract")).toBeInTheDocument();
+  });
+
+  it("resets the provider filter when that agent is hidden", async () => {
+    vi.mocked(sessionsApi.list).mockResolvedValue([SESSION, CODEX_SESSION]);
+    const user = userEvent.setup();
+    const { client } = renderPage();
+
+    await screen.findByText("Runtime contract");
+    await user.click(screen.getByRole("combobox", { name: "供应商筛选" }));
+    await user.click(await screen.findByRole("option", { name: /^Claude/ }));
+    const trigger = screen.getByRole("combobox", { name: "供应商筛选" });
+    expect(trigger).toHaveTextContent("Claude");
+
+    act(() =>
+      client.setQueryData(session2mdSettingsKey, settingsSnapshot(["claude"])),
+    );
+    await waitFor(() => expect(trigger).toHaveTextContent("全部应用"));
+  });
+
+  it("narrows body search to the visible agents", async () => {
+    vi.mocked(session2mdSettingsApi.get).mockResolvedValue({
+      ...settingsSnapshot(["codex"]),
+      sessionContentSearchEnabled: true,
+    });
+    vi.mocked(sessionsApi.list).mockResolvedValue([SESSION, CODEX_SESSION]);
+    const search = vi.spyOn(sessionsApi, "searchContent").mockResolvedValue({
+      hits: [],
+      status: { running: false, processed: 0, total: 0 },
+    });
+    const user = userEvent.setup();
+    renderPage();
+
+    await screen.findByText("Runtime contract");
+    await user.click(screen.getByRole("button", { name: "显示选项" }));
+    await user.click(
+      await screen.findByRole("menuitemcheckbox", { name: "搜索消息正文" }),
+    );
+    // 勾选后菜单保持打开（方便连点），先关掉再输入搜索词
+    await user.keyboard("{Escape}");
+    await user.type(screen.getByRole("textbox", { name: "搜索会话" }), "hello");
+
+    await waitFor(() => expect(search).toHaveBeenCalled());
+    const providerIds = search.mock.calls[0][1];
+    expect(providerIds).toContain("claude");
+    // 隐藏的 Agent 不参与正文搜索，避免它的命中挤掉可见会话
+    expect(providerIds).not.toContain("codex");
   });
 
   it("removes deleted sessions from the list immediately", async () => {

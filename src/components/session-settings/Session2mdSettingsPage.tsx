@@ -37,6 +37,7 @@ import {
   session2mdSettingsKey,
   useSession2mdSettingsQuery,
 } from "@/lib/query/session2mdSettings";
+import { refreshSessionsForProviders } from "@/lib/query/sessionBrowser";
 import i18n, { ensureLocaleLoaded } from "@/i18n";
 import type { AppUpdateController } from "@/hooks/useAppUpdate";
 
@@ -133,6 +134,14 @@ export function Session2mdSettingsPage({
       });
   };
 
+  const clearDraft = (directoryId: SessionDirectoryId) => {
+    setDrafts((current) => {
+      const next = { ...current };
+      delete next[directoryId];
+      return next;
+    });
+  };
+
   const saveDirectory = async (
     directoryId: SessionDirectoryId,
     rawValue: string,
@@ -140,6 +149,18 @@ export function Session2mdSettingsPage({
     if (!settings) return;
 
     const value = rawValue.trim();
+    const savedOverride =
+      settings.directoryOverrides[directoryId]?.trim() ?? "";
+    // 失焦不等于改动：没改就不要写设置，也不要重扫目录或索引。
+    const unchanged =
+      value === savedOverride ||
+      (savedOverride === "" &&
+        value === settings.resolvedDirectories[directoryId]);
+    if (unchanged) {
+      clearDraft(directoryId);
+      return;
+    }
+
     const nextOverrides = { ...settings.directoryOverrides };
     if (value) {
       nextOverrides[directoryId] = value;
@@ -153,12 +174,24 @@ export function Session2mdSettingsPage({
           directoryOverrides: nextOverrides,
         }),
       );
-      await queryClient.invalidateQueries({ queryKey: ["sessions"] });
-      setDrafts((current) => {
-        const next = { ...current };
-        delete next[directoryId];
-        return next;
-      });
+      // 只重扫这个 Agent：其他来源的扫描结果、会话页的筛选和搜索都不动。
+      void refreshSessionsForProviders(queryClient, [directoryId]).catch(
+        (error) => {
+          console.warn(
+            "Refreshing sessions for the changed directory failed",
+            error,
+          );
+        },
+      );
+      if (settings.sessionContentSearchEnabled) {
+        void sessionsApi.syncContentIndex([directoryId]).catch((error) => {
+          console.warn(
+            "Syncing the session index for the changed directory failed",
+            error,
+          );
+        });
+      }
+      clearDraft(directoryId);
     } catch (error) {
       toast.error(
         t("sessionSettings.directorySaveFailed", {
@@ -177,6 +210,10 @@ export function Session2mdSettingsPage({
     const hiddenProviderList = SESSION_PROVIDER_IDS.filter((providerId) =>
       nextHiddenProviders.has(providerId),
     );
+    const nextHidden = new Set(hiddenProviderList);
+    const newlyVisible = settings.hiddenProviders.filter(
+      (providerId) => !nextHidden.has(providerId),
+    );
     queryClient.setQueryData(session2mdSettingsKey, {
       ...settings,
       hiddenProviders: hiddenProviderList,
@@ -188,7 +225,27 @@ export function Session2mdSettingsPage({
           hiddenProviders: hiddenProviderList,
         }),
       );
-      await queryClient.invalidateQueries({ queryKey: ["sessions"] });
+      // 缩小 Agent 范围不需要任何重扫：隐藏的会话由会话页本地过滤掉，正文
+      // 索引行也保持原样（重新显示时还能直接复用）。只有扩大范围时，才补扫
+      // 刚显示出来的 Agent 及其索引。
+      if (newlyVisible.length) {
+        void refreshSessionsForProviders(queryClient, newlyVisible).catch(
+          (error) => {
+            console.warn(
+              "Refreshing sessions for newly visible providers failed",
+              error,
+            );
+          },
+        );
+        if (settings.sessionContentSearchEnabled) {
+          void sessionsApi.syncContentIndex(newlyVisible).catch((error) => {
+            console.warn(
+              "Syncing the session index for newly visible providers failed",
+              error,
+            );
+          });
+        }
+      }
     } catch (error) {
       queryClient.setQueryData(session2mdSettingsKey, previousSettings);
       toast.error(

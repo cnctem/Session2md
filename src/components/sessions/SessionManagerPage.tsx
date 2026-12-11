@@ -48,6 +48,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useSession2mdSettingsQuery } from "@/lib/query/session2mdSettings";
+import { SESSION_QUERY_KEY } from "@/lib/query/sessionBrowser";
 import { sessionsApi } from "@/lib/api";
 import { useSessionsQuery } from "@/lib/query/queries";
 import { useSessionTranscript } from "@/lib/query/sessions";
@@ -77,7 +78,6 @@ const SessionReader = lazy(() =>
   })),
 );
 
-const SESSION_QUERY_KEY = ["sessions"] as const;
 const EMPTY_SESSIONS: SessionMeta[] = [];
 const GROUP_MODE_KEY = "session2md.sessionManager.groupMode";
 
@@ -132,11 +132,12 @@ interface SessionManagerPageProps {
   /** 顶栏的全局「显示注入的上下文」 */
   showInjected?: boolean;
   /**
-   * 打开页面时想选中的会话 key。进出设置页会卸载本页，外层把上次的选择传回来，
-   * 让它不被重置成「最近的会话」（该会话在新筛选下不存在时仍会回退到最近的）。
+   * 打开页面时想选中的会话 key。会话页在进出设置页时保持挂载，正常使用中只有
+   * 首次挂载会用到它；保留这个入口是为了页面重建后还能恢复现场（该会话在当前
+   * 筛选下不存在时仍会回退到最近的）。
    */
   initialSelectedKey?: string | null;
-  /** 选中的会话变化时通知外层，便于离开页面后恢复 */
+  /** 选中的会话变化时通知外层，便于页面重建后恢复 */
   onSelectedKeyChange?: (key: string | null) => void;
 }
 
@@ -202,10 +203,17 @@ export function SessionManagerPage({
 
   // Warm the content index once so switching to body search is fast. Wait for
   // the list scan to finish: sync_session_index reuses RECENT_SCAN, otherwise
-  // startup scans every provider twice.
+  // startup scans every provider twice. Turning body search off drops the index,
+  // so remember to rebuild it when the setting is turned back on.
   useEffect(() => {
-    if (indexSyncStarted.current || !settings) return;
-    if (settings.sessionContentSearchEnabled === false) return;
+    if (!settings) return;
+    if (!settings.sessionContentSearchEnabled) {
+      indexSyncStarted.current = false;
+      setIndexStatus(null);
+      setSearchMode("metadata");
+      return;
+    }
+    if (indexSyncStarted.current) return;
     if (!sessionsQuery.isSuccess || sessionsQuery.isFetching) return;
 
     let cancelled = false;
@@ -244,6 +252,16 @@ export function SessionManagerPage({
     return () => dispose?.();
   }, []);
 
+  // 设置里的「Agent 显示」：隐藏的 Agent 既不列在来源筛选里，也不显示其会话。
+  const hiddenProviderIds = useMemo(
+    () => new Set<string>(settings?.hiddenProviders ?? []),
+    [settings?.hiddenProviders],
+  );
+  const shownProviderIds = useMemo(
+    () => SESSION_APP_IDS.filter((id) => !hiddenProviderIds.has(id)),
+    [hiddenProviderIds],
+  );
+
   useEffect(() => {
     if (searchMode !== "content" || deferredQuery.trim().length < 2) {
       setContentHits({});
@@ -252,11 +270,19 @@ export function SessionManagerPage({
     }
     const controller = new AbortController();
     setSearchingContent(true);
+    // 隐藏的 Agent 不参与正文搜索：直接收窄搜索范围，隐藏来源的命中不会占掉
+    // 可见会话的结果名额（索引行本身不必为此重扫或删除）。
+    const contentProviderIds =
+      providerFilter !== "all"
+        ? [providerFilter]
+        : hiddenProviderIds.size > 0
+          ? shownProviderIds
+          : undefined;
     const timer = window.setTimeout(() => {
       void sessionsApi
         .searchContent(
           deferredQuery.trim(),
-          providerFilter === "all" ? undefined : [providerFilter],
+          contentProviderIds,
           controller.signal,
         )
         .then((result) => {
@@ -282,23 +308,35 @@ export function SessionManagerPage({
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [deferredQuery, providerFilter, searchMode, t]);
-
-  // 设置里的「Agent 显示」：隐藏的 Agent 既不列在来源筛选里，也不显示其会话。
-  const hiddenProviderIds = useMemo(
-    () => new Set<string>(settings?.hiddenProviders ?? []),
-    [settings?.hiddenProviders],
-  );
-  const shownProviderIds = useMemo(
-    () => SESSION_APP_IDS.filter((id) => !hiddenProviderIds.has(id)),
-    [hiddenProviderIds],
-  );
+  }, [
+    deferredQuery,
+    hiddenProviderIds,
+    providerFilter,
+    searchMode,
+    shownProviderIds,
+    t,
+  ]);
 
   useEffect(() => {
     if (providerFilter !== "all" && hiddenProviderIds.has(providerFilter)) {
       setProviderFilter("all");
     }
   }, [hiddenProviderIds, providerFilter]);
+
+  // 隐藏的 Agent 的会话不能再留在多选里（否则删除对话框会带上看不见的行）；
+  // 其他 Agent 的勾选保持不动。
+  useEffect(() => {
+    if (hiddenProviderIds.size === 0) return;
+    setCheckedKeys((current) => {
+      if (current.size === 0) return current;
+      const next = new Set(
+        [...current].filter(
+          (key) => !hiddenProviderIds.has(key.split(":", 1)[0]),
+        ),
+      );
+      return next.size === current.size ? current : next;
+    });
+  }, [hiddenProviderIds]);
 
   const visibleSessions = useMemo(() => {
     const filtered = sessions.filter(

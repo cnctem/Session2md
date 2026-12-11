@@ -132,6 +132,7 @@ vi.mock("@/components/sessions/SessionManagerPage", () => ({
         {`${filter}|${String(expandAll)}|${String(showInjected)}`}
       </span>
       <span data-testid="selected-session">{initialSelectedKey ?? "none"}</span>
+      <input aria-label="temporary filter" defaultValue="" />
       <button
         type="button"
         onClick={() => onSelectedKeyChange?.("claude:session-1")}
@@ -216,6 +217,28 @@ describe("Session2mdSettingsPage", () => {
     expect(await screen.findByText("session-manager")).toBeInTheDocument();
   });
 
+  it("keeps the session page mounted while settings are open", async () => {
+    renderWithProviders(<App />);
+
+    const input = await screen.findByLabelText("temporary filter");
+    fireEvent.change(input, { target: { value: "codex" } });
+
+    fireEvent.click(screen.getByRole("button", { name: /Settings|设置/ }));
+    await screen.findByRole("tab", { name: /General|通用/ });
+
+    // 只是隐藏，不卸载：筛选、搜索和分组等临时状态不该被重置
+    expect(input).toBeInTheDocument();
+    expect(input).toHaveValue("codex");
+    expect(input.closest('[data-page="sessions"]')).toHaveClass("invisible");
+
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: /Back to Session Manager|返回会话管理/,
+      }),
+    );
+    expect(input).toHaveValue("codex");
+  });
+
   it("remembers the selected session across a trip to settings", async () => {
     renderWithProviders(<App />);
 
@@ -234,7 +257,7 @@ describe("Session2mdSettingsPage", () => {
       }),
     );
 
-    // 会话页卸载再挂载后仍拿到离开前的选中项
+    // 会话页常驻，选中项在整个进出过程中都留在原处
     expect(await screen.findByTestId("selected-session")).toHaveTextContent(
       "claude:session-1",
     );
@@ -390,6 +413,45 @@ describe("Session2mdSettingsPage", () => {
     );
   });
 
+  it("does not rescan when a directory is left unchanged", async () => {
+    const list = vi.spyOn(sessionsApi, "list");
+    const syncIndex = vi.spyOn(sessionsApi, "syncContentIndex");
+    renderWithProviders(<Session2mdSettingsPage />);
+
+    fireEvent.mouseDown(
+      await screen.findByRole("tab", { name: /Advanced|高级/ }),
+      { button: 0 },
+    );
+    const input = await screen.findByLabelText(/Codex/);
+    expect(input).toHaveValue("/home/mock/codex");
+    fireEvent.focus(input);
+    fireEvent.blur(input);
+
+    // 失焦但没有改动：不写设置、不重扫目录、不碰索引
+    expect(settingsApiMock.save).not.toHaveBeenCalled();
+    expect(list).not.toHaveBeenCalled();
+    expect(syncIndex).not.toHaveBeenCalled();
+  });
+
+  it("rescans only the agent whose directory changed", async () => {
+    const list = vi.spyOn(sessionsApi, "list");
+    const syncIndex = vi.spyOn(sessionsApi, "syncContentIndex");
+    renderWithProviders(<Session2mdSettingsPage />);
+
+    fireEvent.mouseDown(
+      await screen.findByRole("tab", { name: /Advanced|高级/ }),
+      { button: 0 },
+    );
+    const input = await screen.findByLabelText(/Codex/);
+    fireEvent.change(input, { target: { value: "/Volumes/work/codex" } });
+    fireEvent.blur(input);
+
+    await waitFor(() => expect(list).toHaveBeenCalledWith(["codex"]));
+    await waitFor(() => expect(syncIndex).toHaveBeenCalledWith(["codex"]));
+    // 其他来源不做全量重扫
+    expect(list).not.toHaveBeenCalledWith();
+  });
+
   it("saves hidden providers while preserving directory overrides", async () => {
     settingsApiMock.get.mockResolvedValue({
       ...snapshot,
@@ -435,6 +497,39 @@ describe("Session2mdSettingsPage", () => {
         sessionContentSearchEnabled: true,
       }),
     );
+  });
+
+  it("does not rescan when the agent scope shrinks", async () => {
+    const list = vi.spyOn(sessionsApi, "list");
+    const syncIndex = vi.spyOn(sessionsApi, "syncContentIndex");
+    renderWithProviders(<Session2mdSettingsPage />);
+
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Codex" }));
+    await waitFor(() => expect(settingsApiMock.save).toHaveBeenCalled());
+
+    // 缩减范围只是把隐藏的会话本地过滤掉：不重扫列表，也不动正文索引
+    expect(list).not.toHaveBeenCalled();
+    expect(syncIndex).not.toHaveBeenCalled();
+  });
+
+  it("rescans only the agent that was just shown", async () => {
+    settingsApiMock.get.mockResolvedValue({
+      ...snapshot,
+      hiddenProviders: ["codex"],
+    });
+    const list = vi.spyOn(sessionsApi, "list");
+    const syncIndex = vi.spyOn(sessionsApi, "syncContentIndex");
+    renderWithProviders(<Session2mdSettingsPage />);
+
+    const codexVisibility = await screen.findByRole("checkbox", {
+      name: "Codex",
+    });
+    expect(codexVisibility).not.toBeChecked();
+    fireEvent.click(codexVisibility);
+
+    await waitFor(() => expect(list).toHaveBeenCalledWith(["codex"]));
+    await waitFor(() => expect(syncIndex).toHaveBeenCalledWith(["codex"]));
+    expect(list).not.toHaveBeenCalledWith();
   });
 
   it("clears the body-search index when the setting is turned off", async () => {

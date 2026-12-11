@@ -35,7 +35,14 @@ export const resetProviderState = () => {
   session2mdSettingsState = createDefaultSettings();
 };
 
-export const listSessions = () => clone(sessionsState);
+export const listSessions = (providerIds?: string[]) =>
+  clone(
+    providerIds?.length
+      ? sessionsState.filter((session) =>
+          providerIds.includes(session.providerId),
+        )
+      : sessionsState,
+  );
 
 export const getSessionMessages = (providerId: string, sourcePath: string) =>
   clone(sessionMessagesState[sessionMessageKey(providerId, sourcePath)] ?? []);

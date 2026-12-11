@@ -24,7 +24,12 @@ const withJson = async <T>(request: Request): Promise<T> => {
 const success = <T>(payload: T) => HttpResponse.json(payload as any);
 
 export const handlers = [
-  http.post(`${TAURI_ENDPOINT}/list_sessions`, () => success(listSessions())),
+  http.post(`${TAURI_ENDPOINT}/list_sessions`, async ({ request }) => {
+    const { providerIds } = await withJson<{ providerIds?: string[] }>(
+      request,
+    );
+    return success(listSessions(providerIds));
+  }),
 
   http.post(`${TAURI_ENDPOINT}/get_session2md_settings`, () =>
     success(getSession2mdSettings()),

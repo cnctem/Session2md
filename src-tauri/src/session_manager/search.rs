@@ -784,7 +784,48 @@ pub fn cancel_search(id: &str) {
 static INDEX: LazyLock<Mutex<Option<SessionIndex>>> = LazyLock::new(|| Mutex::new(None));
 static STATUS: LazyLock<Mutex<IndexStatus>> = LazyLock::new(|| Mutex::new(IndexStatus::default()));
 static RUNNING: AtomicBool = AtomicBool::new(false);
-static RERUN: AtomicBool = AtomicBool::new(false);
+/// Sync requests that arrived while a run was in flight. Provider-scoped
+/// requests merge together; an unscoped request supersedes all of them.
+static PENDING_SYNC: LazyLock<Mutex<Option<SyncScope>>> = LazyLock::new(|| Mutex::new(None));
+
+/// Which providers an index sync covers.
+///
+/// `All` is the startup/background rebuild. `Providers` is the incremental
+/// request used when the visible Agent set grows or one provider's directory
+/// changes: only those providers are scanned, and only their index rows are
+/// reconciled, so unchanged sources are not walked again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum SyncScope {
+    All,
+    Providers(HashSet<String>),
+}
+
+impl SyncScope {
+    pub(crate) fn from_provider_ids(provider_ids: Option<Vec<String>>) -> Self {
+        match provider_ids {
+            Some(provider_ids) => SyncScope::Providers(provider_ids.into_iter().collect()),
+            None => SyncScope::All,
+        }
+    }
+
+    /// 合并同一轮里到达的多个请求：全量优先，否则取来源并集。
+    fn merge(self, other: Self) -> Self {
+        match (self, other) {
+            (SyncScope::All, _) | (_, SyncScope::All) => SyncScope::All,
+            (SyncScope::Providers(mut left), SyncScope::Providers(right)) => {
+                left.extend(right);
+                SyncScope::Providers(left)
+            }
+        }
+    }
+
+    fn providers(&self) -> Option<&HashSet<String>> {
+        match self {
+            SyncScope::All => None,
+            SyncScope::Providers(providers) => Some(providers),
+        }
+    }
+}
 
 /// [`with_index_in`] 在持锁后再次检查开关时返回的哨兵：功能被关掉不是失败。
 const DISABLED: &str = "Session content search is disabled";
@@ -1066,28 +1107,30 @@ fn search_in_with_task(
     Ok(ContentSearchResult { hits, status })
 }
 
-/// 在后台线程里把索引同步到当前的会话列表；已经在跑时只记一次「跑完再来一遍」。
+/// 在后台线程里把索引同步到当前的会话列表；已经在跑时把本次范围并入下一轮。
 /// `on_status` 在开始、每处理一批、结束时各调用一次。
-pub fn start_sync<F>(on_status: F) -> IndexStatus
+pub(crate) fn start_sync<F>(scope: SyncScope, on_status: F) -> IndexStatus
 where
     F: Fn(IndexStatus) + Send + 'static,
 {
     if !enabled() {
         return status();
     }
+    request_sync(scope);
     if RUNNING.swap(true, Ordering::SeqCst) {
-        RERUN.store(true, Ordering::SeqCst);
         return status();
     }
     std::thread::spawn(move || loop {
-        RERUN.store(false, Ordering::SeqCst);
-        run_sync(&on_status);
-        if RERUN.load(Ordering::SeqCst) {
-            continue;
+        while let Some(scope) = take_pending_sync() {
+            run_sync(&scope, &on_status);
         }
         RUNNING.store(false, Ordering::SeqCst);
-        // 收尾的这一刻又有人请求同步：自己接着跑，别把请求丢掉
-        if RERUN.load(Ordering::SeqCst) && !RUNNING.swap(true, Ordering::SeqCst) {
+        // 收尾的这一刻又有人请求同步：自己接着跑，别把请求丢掉。
+        // 若另一个线程抢先成为 runner，它会读取 PENDING_SYNC，无需重复。
+        if PENDING_SYNC.lock_recover().is_none() {
+            break;
+        }
+        if !RUNNING.swap(true, Ordering::SeqCst) {
             continue;
         }
         break;
@@ -1095,14 +1138,26 @@ where
     status()
 }
 
+fn request_sync(scope: SyncScope) {
+    let mut pending = PENDING_SYNC.lock_recover();
+    *pending = Some(match pending.take() {
+        Some(current) => current.merge(scope),
+        None => scope,
+    });
+}
+
+fn take_pending_sync() -> Option<SyncScope> {
+    PENDING_SYNC.lock_recover().take()
+}
+
 fn set_status(status: IndexStatus, on_status: &dyn Fn(IndexStatus)) {
     *STATUS.lock_recover() = status;
     on_status(status);
 }
 
-fn run_sync(on_status: &dyn Fn(IndexStatus)) {
+fn run_sync(scope: &SyncScope, on_status: &dyn Fn(IndexStatus)) {
     let mut seen = HashSet::new();
-    let scan = super::scan_for_index();
+    let scan = super::scan_for_index(scope.providers());
     let sources: Vec<(String, String)> = scan
         .sessions
         .into_iter()
@@ -1240,6 +1295,25 @@ mod tests {
             .enumerate()
             .map(|(i, text)| (i, text.to_string()))
             .collect()
+    }
+
+    fn providers(ids: &[&str]) -> SyncScope {
+        SyncScope::Providers(ids.iter().map(|id| (*id).to_string()).collect())
+    }
+
+    #[test]
+    fn pending_sync_scopes_merge_provider_requests_and_full_requests_win() {
+        assert_eq!(
+            providers(&["claude"]).merge(providers(&["codex"])),
+            providers(&["claude", "codex"])
+        );
+        assert_eq!(providers(&["claude"]).merge(SyncScope::All), SyncScope::All);
+        assert_eq!(SyncScope::All.merge(providers(&["codex"])), SyncScope::All);
+        assert_eq!(SyncScope::from_provider_ids(None), SyncScope::All);
+        assert_eq!(
+            SyncScope::from_provider_ids(Some(vec!["claude".to_string()])),
+            providers(&["claude"])
+        );
     }
 
     fn sync_source(

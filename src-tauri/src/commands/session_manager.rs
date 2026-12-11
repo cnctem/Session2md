@@ -28,14 +28,21 @@ fn filter_hidden(
 }
 
 #[tauri::command]
-pub async fn list_sessions() -> Result<Vec<session_manager::SessionMeta>, String> {
+pub async fn list_sessions(
+    provider_ids: Option<Vec<String>>,
+) -> Result<Vec<session_manager::SessionMeta>, String> {
     // Load visibility first so hidden providers never start a scanner thread.
     let hidden = crate::session2md_settings::load_settings()
         .map(|settings| settings.hidden_providers)
         .unwrap_or_default();
     let scan_hidden = hidden.clone();
-    let sessions = tauri::async_runtime::spawn_blocking(move || {
-        session_manager::scan_sessions_excluding(&scan_hidden)
+    let sessions = tauri::async_runtime::spawn_blocking(move || match provider_ids {
+        // Only rescan the Agent(s) whose scope changed (e.g. an Agent was just
+        // unhidden, or one provider's session directory was edited).
+        Some(provider_ids) => {
+            session_manager::scan_sessions_for_providers(&provider_ids, &scan_hidden)
+        }
+        None => session_manager::scan_sessions_excluding(&scan_hidden),
     })
     .await
     .map_err(|e| format!("Failed to scan sessions: {e}"))?;
@@ -44,15 +51,21 @@ pub async fn list_sessions() -> Result<Vec<session_manager::SessionMeta>, String
 }
 
 /// Build the message-body index in the background, emitting
-/// `session-index-status` progress events. A sync already in flight queues one
-/// rerun and returns the current status immediately.
+/// `session-index-status` progress events. An optional `providerIds` scope
+/// restricts the sync to Agents whose visibility or directory just changed; a
+/// sync already in flight queues one rerun and returns the current status
+/// immediately.
 #[tauri::command]
 pub async fn sync_session_index<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
+    provider_ids: Option<Vec<String>>,
 ) -> Result<session_manager::search::IndexStatus, String> {
-    Ok(session_manager::search::start_sync(move |status| {
-        let _ = app.emit("session-index-status", status);
-    }))
+    Ok(session_manager::search::start_sync(
+        session_manager::search::SyncScope::from_provider_ids(provider_ids),
+        move |status| {
+            let _ = app.emit("session-index-status", status);
+        },
+    ))
 }
 
 #[tauri::command]

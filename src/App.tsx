@@ -92,7 +92,7 @@ function App() {
   const { t } = useTranslation();
   const rt = useReaderT();
   const [page, setPage] = useState<"sessions" | "settings">("sessions");
-  // 会话页去设置页再回来会重新挂载：把选中的会话提到这里，返回时还能是同一个
+  // 会话页在进出设置页时保持挂载；把选中的会话提到这里，页面万一重建还能回到同一个
   const [selectedSessionKey, setSelectedSessionKey] = useState<string | null>(
     null,
   );
@@ -218,11 +218,15 @@ function App() {
           </TooltipProvider>
         </div>
       </header>
-      <main className="min-h-0 flex-1">
-        <Suspense fallback={<PageLoading />}>
-          {isSettingsPage ? (
-            <Session2mdSettingsPage update={appUpdate} />
-          ) : (
+      <main className="relative min-h-0 flex-1 overflow-hidden">
+        {/* 设置页只盖住会话页，不卸载它：搜索、筛选、分组、选中会话、正文
+            滚动位置和索引进度都留在原处，返回时不必重扫磁盘或重建正文索引。
+            用 visibility 而不是 display:none，避免隐藏期间丢掉滚动位置。 */}
+        <div
+          className={cn("absolute inset-0", isSettingsPage && "invisible")}
+          data-page="sessions"
+        >
+          <Suspense fallback={<PageLoading />}>
             <SessionManagerPage
               filter={filter}
               expandAll={expandAll}
@@ -230,8 +234,15 @@ function App() {
               initialSelectedKey={selectedSessionKey}
               onSelectedKeyChange={setSelectedSessionKey}
             />
-          )}
-        </Suspense>
+          </Suspense>
+        </div>
+        {isSettingsPage && (
+          <div className="absolute inset-0" data-page="settings">
+            <Suspense fallback={<PageLoading />}>
+              <Session2mdSettingsPage update={appUpdate} />
+            </Suspense>
+          </div>
+        )}
       </main>
       <Suspense fallback={null}>
         {pendingAutoUpdatePreference && (

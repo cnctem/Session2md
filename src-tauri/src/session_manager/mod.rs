@@ -80,6 +80,17 @@ pub fn scan_sessions_excluding(hidden: &BTreeSet<String>) -> Vec<SessionMeta> {
     sessions
 }
 
+/// Scan just these providers, leaving the other sources alone. Used when the
+/// visible Agent set grows or one provider's configured directory changes, so
+/// the browser can merge the missing part instead of rescanning every source.
+pub fn scan_sessions_for_providers(
+    providers: &[String],
+    hidden: &BTreeSet<String>,
+) -> Vec<SessionMeta> {
+    let only: HashSet<String> = providers.iter().cloned().collect();
+    scan_sessions_selected(hidden, Some(&only)).sessions
+}
+
 fn hidden_provider_ids() -> BTreeSet<String> {
     crate::session2md_settings::load_settings()
         .map(|settings| settings.hidden_providers)
@@ -92,14 +103,26 @@ static RECENT_SCAN: LazyLock<Mutex<Option<(Instant, SessionScan)>>> =
     LazyLock::new(|| Mutex::new(None));
 const SCAN_REUSE_WINDOW: Duration = Duration::from_secs(5);
 
-pub(crate) fn scan_for_index() -> SessionScan {
+/// Scan for the index. `only` restricts the run to the providers whose scope
+/// changed; the full-scan reuse slot is deliberately bypassed then, because a
+/// cached full scan cannot contain a provider that was hidden at scan time.
+pub(crate) fn scan_for_index(only: Option<&HashSet<String>>) -> SessionScan {
     let hidden = hidden_provider_ids();
-    let mut scan = take_recent_scan(&RECENT_SCAN, Instant::now())
-        .unwrap_or_else(|| scan_sessions_with_status(&hidden));
-    // Hidden providers are not scanned. Treat them as complete so the index
-    // drops their previously indexed rows instead of returning hidden hits.
-    scan.complete_providers.extend(hidden);
-    scan
+    match only {
+        Some(only) => scan_sessions_selected(&hidden, Some(only)),
+        None => {
+            let mut scan = take_recent_scan(&RECENT_SCAN, Instant::now())
+                .unwrap_or_else(|| scan_sessions_with_status(&hidden));
+            // Hidden providers are not scanned on a full pass. Treat them as
+            // complete so the index drops their previously indexed rows instead
+            // of keeping a growing cache of sessions the browser would filter
+            // out anyway. Scoped runs skip this on purpose: hiding an Agent
+            // must not trigger any index work, and its rows stay reusable for
+            // when it is shown again.
+            scan.complete_providers.extend(hidden);
+            scan
+        }
+    }
 }
 
 fn take_recent_scan(
@@ -118,6 +141,13 @@ pub(crate) struct SessionScan {
 }
 
 pub(crate) fn scan_sessions_with_status(hidden: &BTreeSet<String>) -> SessionScan {
+    scan_sessions_selected(hidden, None)
+}
+
+fn scan_sessions_selected(
+    hidden: &BTreeSet<String>,
+    only: Option<&HashSet<String>>,
+) -> SessionScan {
     use providers::utils::ScanStatus;
     type Scanner = fn(&mut ScanStatus) -> Vec<SessionMeta>;
     let scanners: [(&str, Scanner); 30] = [
@@ -163,6 +193,7 @@ pub(crate) fn scan_sessions_with_status(hidden: &BTreeSet<String>) -> SessionSca
         let handles: Vec<_> = scanners
             .into_iter()
             .filter(|(provider, _)| !hidden.contains(*provider))
+            .filter(|(provider, _)| only.is_none_or(|only| only.contains(*provider)))
             .map(|(provider, scanner)| {
                 (
                     provider,
@@ -533,6 +564,32 @@ mod tests {
             .map(|provider| (*provider).to_string())
             .collect();
         let scan = scan_sessions_with_status(&hidden);
+        assert!(scan.sessions.is_empty());
+        assert!(scan.complete_providers.is_empty());
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn provider_scoped_scan_only_walks_the_requested_provider() {
+        let _home = crate::test_support::TestHome::new();
+        let codex_root = codex::session_roots()[0].clone();
+        std::fs::create_dir_all(&codex_root).unwrap();
+        write_codex_session(&codex_root.join("rollout-scoped.jsonl"), "scoped-session");
+
+        let only: HashSet<String> = HashSet::from(["codex".to_string()]);
+        let scan = scan_sessions_selected(&BTreeSet::new(), Some(&only));
+        // Only the requested scanner ran: no other provider may claim a
+        // complete scan, otherwise the index would prune their rows.
+        assert_eq!(
+            scan.complete_providers,
+            HashSet::from(["codex".to_string()])
+        );
+        assert_eq!(scan.sessions.len(), 1);
+        assert_eq!(scan.sessions[0].provider_id, "codex");
+        assert_eq!(scan.sessions[0].session_id, "scoped-session");
+
+        let hidden = BTreeSet::from(["codex".to_string()]);
+        let scan = scan_sessions_selected(&hidden, Some(&only));
         assert!(scan.sessions.is_empty());
         assert!(scan.complete_providers.is_empty());
     }

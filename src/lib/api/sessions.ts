@@ -36,13 +36,22 @@ export interface BlockContentPage {
 }
 
 export const sessionsApi = {
-  async list(): Promise<SessionMeta[]> {
-    return await invoke("list_sessions");
+  /**
+   * Scan the session stores. Without `providerIds` every visible provider is
+   * scanned; with it only those providers are rescanned, which lets the browser
+   * merge newly visible agents without rebuilding the whole list.
+   */
+  async list(providerIds?: string[]): Promise<SessionMeta[]> {
+    return await invoke("list_sessions", providerIds ? { providerIds } : {});
   },
 
-  /** 后台同步正文索引；立即返回当前进度，之后的进度走 session-index-status 事件 */
-  async syncContentIndex(): Promise<SessionIndexStatus> {
-    return await invoke("sync_session_index");
+  /** 后台同步正文索引；立即返回当前进度，之后的进度走 session-index-status 事件。
+   *  传入 providerIds 时只扫描并重建这些来源的索引行。 */
+  async syncContentIndex(providerIds?: string[]): Promise<SessionIndexStatus> {
+    return await invoke(
+      "sync_session_index",
+      providerIds ? { providerIds } : {},
+    );
   },
 
   /** 在消息正文里搜索（按会话聚合）；providerIds 为空时不按应用过滤 */

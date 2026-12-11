@@ -19,6 +19,7 @@ import type {
   SessionMessage,
 } from "@/types";
 import { usageKeys } from "@/lib/query/usage";
+import { SESSION_QUERY_KEY } from "@/lib/query/sessionBrowser";
 import { extractErrorMessage } from "@/utils/errorUtils";
 
 const sortProviders = (
@@ -306,7 +307,7 @@ export const useUsageQuery = (
 
 export const useSessionsQuery = () => {
   return useQuery<SessionMeta[]>({
-    queryKey: ["sessions"],
+    queryKey: SESSION_QUERY_KEY,
     queryFn: async () => sessionsApi.list(),
     staleTime: 30 * 1000,
     // 每次 list_sessions 都是一次全量磁盘扫描；窗口获焦/重新挂载不应该

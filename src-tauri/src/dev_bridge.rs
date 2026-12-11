@@ -427,8 +427,11 @@ fn invoke_response_value(body: InvokeResponseBody) -> Result<Value, String> {
 
 fn dispatch(app: &AppHandle, cmd: &str, args: &Value) -> Result<Value, String> {
     match cmd {
-        "list_sessions" => to_value(run(commands::list_sessions())?),
-        "sync_session_index" => to_value(run(commands::sync_session_index(app.clone()))?),
+        "list_sessions" => to_value(run(commands::list_sessions(opt_arg(args, "providerIds")?))?),
+        "sync_session_index" => to_value(run(commands::sync_session_index(
+            app.clone(),
+            opt_arg(args, "providerIds")?,
+        ))?),
         "cancel_session_content_search" => {
             commands::cancel_session_content_search(arg::<String>(args, "requestId")?);
             Ok(Value::Null)
