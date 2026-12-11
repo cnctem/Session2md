@@ -117,16 +117,27 @@ vi.mock("@/components/sessions/SessionManagerPage", () => ({
     filter,
     expandAll,
     showInjected,
+    initialSelectedKey,
+    onSelectedKeyChange,
   }: {
     filter?: string;
     expandAll?: boolean;
     showInjected?: boolean;
+    initialSelectedKey?: string | null;
+    onSelectedKeyChange?: (key: string | null) => void;
   }) => (
     <div>
       <span>session-manager</span>
       <span data-testid="view-state">
         {`${filter}|${String(expandAll)}|${String(showInjected)}`}
       </span>
+      <span data-testid="selected-session">{initialSelectedKey ?? "none"}</span>
+      <button
+        type="button"
+        onClick={() => onSelectedKeyChange?.("claude:session-1")}
+      >
+        select-session
+      </button>
     </div>
   ),
 }));
@@ -203,6 +214,30 @@ describe("Session2mdSettingsPage", () => {
       }),
     );
     expect(await screen.findByText("session-manager")).toBeInTheDocument();
+  });
+
+  it("remembers the selected session across a trip to settings", async () => {
+    renderWithProviders(<App />);
+
+    fireEvent.click(await screen.findByText("select-session"));
+    expect(screen.getByTestId("selected-session")).toHaveTextContent(
+      "claude:session-1",
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /Settings|设置/ }));
+    expect(
+      await screen.findByRole("tab", { name: /General|通用/ }),
+    ).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: /Back to Session Manager|返回会话管理/,
+      }),
+    );
+
+    // 会话页卸载再挂载后仍拿到离开前的选中项
+    expect(await screen.findByTestId("selected-session")).toHaveTextContent(
+      "claude:session-1",
+    );
   });
 
   it("keeps the global view controls in the header and persists them", async () => {

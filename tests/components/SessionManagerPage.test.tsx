@@ -21,7 +21,7 @@ import {
   SESSION_DIRECTORY_IDS,
   type SessionProviderId,
 } from "@/lib/sessionProviders";
-import { SESSION_APP_IDS } from "@/components/sessions/utils";
+import { SESSION_APP_IDS, getSessionKey } from "@/components/sessions/utils";
 import type { SessionMessage, SessionMeta } from "@/types";
 
 // jsdom has no layout; render every virtual row.
@@ -110,13 +110,13 @@ const CODEX_MESSAGES: SessionMessage[] = [
   },
 ];
 
-const renderPage = () => {
+const renderPage = (props: { initialSelectedKey?: string | null } = {}) => {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   return render(
     <QueryClientProvider client={client}>
-      <SessionManagerPage />
+      <SessionManagerPage {...props} />
     </QueryClientProvider>,
   );
 };
@@ -220,6 +220,59 @@ describe("SessionManagerPage", () => {
     expect(markdown).toContain("## User");
     expect(markdown).toContain("hello from the session");
     expect(markdown).toContain("## Assistant");
+  });
+
+  it("opens the most recent session when nothing is selected", async () => {
+    vi.mocked(sessionsApi.list).mockResolvedValue([
+      { ...SESSION, lastActiveAt: 1_700_000_000_000 },
+      { ...CODEX_SESSION, lastActiveAt: 1_700_000_900_000 },
+    ]);
+    renderPage();
+
+    // 不用点列表：最近会话的正文直接打开
+    expect(
+      await screen.findByRole("button", {
+        name: "Codex contract 的更多操作",
+      }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("从左侧选择一个会话")).not.toBeInTheDocument();
+  });
+
+  it("falls back to the most recent session when the restored one is gone", async () => {
+    vi.mocked(sessionsApi.list).mockResolvedValue([
+      { ...SESSION, lastActiveAt: 1_700_000_000_000 },
+      { ...CODEX_SESSION, lastActiveAt: 1_700_000_900_000 },
+    ]);
+    renderPage({
+      initialSelectedKey: getSessionKey({
+        ...SESSION,
+        sessionId: "deleted-session",
+      }),
+    });
+
+    expect(
+      await screen.findByRole("button", {
+        name: "Codex contract 的更多操作",
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps the requested session when it is still in the list", async () => {
+    vi.mocked(sessionsApi.list).mockResolvedValue([
+      { ...SESSION, lastActiveAt: 1_700_000_000_000 },
+      { ...CODEX_SESSION, lastActiveAt: 1_700_000_900_000 },
+    ]);
+    // 从设置页返回时外层把上次选中的会话传回来：仍选它，而不是最近的 Codex
+    renderPage({ initialSelectedKey: getSessionKey(SESSION) });
+
+    expect(
+      await screen.findByRole("button", {
+        name: "Runtime contract 的更多操作",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Codex contract 的更多操作" }),
+    ).not.toBeInTheDocument();
   });
 
   it("starts every newly opened session at the top of its transcript", async () => {
@@ -331,7 +384,7 @@ describe("SessionManagerPage", () => {
     );
   });
 
-  it("collapses project groups by default and expands them on click", async () => {
+  it("expands the selected project group and toggles the others", async () => {
     vi.spyOn(sessionsApi, "list").mockResolvedValue([
       SESSION,
       OTHER_PROJECT_SESSION,
@@ -342,33 +395,47 @@ describe("SessionManagerPage", () => {
     await screen.findByText("Runtime contract");
     await switchGroupMode(user, "按项目");
 
+    // 自动选中的会话所在项目默认展开，其余项目收起
     const header = screen.getByRole("button", { name: /^project/ });
-    expect(header).toHaveAttribute("aria-expanded", "false");
-    expect(screen.queryByText("Runtime contract")).not.toBeInTheDocument();
-    expect(screen.queryByText("Other project session")).not.toBeInTheDocument();
-
-    await user.click(header);
     expect(header).toHaveAttribute("aria-expanded", "true");
     expect(await screen.findByText("Runtime contract")).toBeInTheDocument();
+    const other = screen.getByRole("button", { name: /^other/ });
+    expect(other).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByText("Other project session")).not.toBeInTheDocument();
 
     await user.click(header);
     await waitFor(() =>
       expect(screen.queryByText("Runtime contract")).not.toBeInTheDocument(),
     );
+
+    await user.click(screen.getByRole("button", { name: /^project/ }));
+    expect(await screen.findByText("Runtime contract")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /^other/ }));
+    expect(
+      await screen.findByText("Other project session"),
+    ).toBeInTheDocument();
   });
 
   it("expands matching project groups while searching", async () => {
+    vi.spyOn(sessionsApi, "list").mockResolvedValue([
+      { ...SESSION, lastActiveAt: 1_700_000_000_000 },
+      { ...OTHER_PROJECT_SESSION, lastActiveAt: 1_700_000_900_000 },
+    ]);
     const user = userEvent.setup();
     renderPage();
 
-    await screen.findByText("Runtime contract");
+    // 自动选中的是最近的那个（other 项目），project 项目仍然收起
+    await screen.findByText("Other project session");
     await switchGroupMode(user, "按项目");
+    const projectGroup = screen.getByRole("button", { name: /^project/ });
+    expect(projectGroup).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByText("Runtime contract")).not.toBeInTheDocument();
 
     const search = screen.getByRole("textbox", { name: "搜索会话" });
     await user.type(search, "Runtime");
     expect(await screen.findByText("Runtime contract")).toBeInTheDocument();
+    expect(projectGroup).toHaveAttribute("aria-expanded", "true");
 
     await user.clear(search);
     await waitFor(() =>

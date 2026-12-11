@@ -131,12 +131,21 @@ interface SessionManagerPageProps {
   expandAll?: boolean;
   /** 顶栏的全局「显示注入的上下文」 */
   showInjected?: boolean;
+  /**
+   * 打开页面时想选中的会话 key。进出设置页会卸载本页，外层把上次的选择传回来，
+   * 让它不被重置成「最近的会话」（该会话在新筛选下不存在时仍会回退到最近的）。
+   */
+  initialSelectedKey?: string | null;
+  /** 选中的会话变化时通知外层，便于离开页面后恢复 */
+  onSelectedKeyChange?: (key: string | null) => void;
 }
 
 export function SessionManagerPage({
   filter = "all",
   expandAll = false,
   showInjected = false,
+  initialSelectedKey = null,
+  onSelectedKeyChange,
 }: SessionManagerPageProps = {}) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
@@ -161,7 +170,13 @@ export function SessionManagerPage({
   const [expandedProjectGroups, setExpandedProjectGroups] = useState<
     Set<string>
   >(() => new Set());
-  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [selectedKey, setSelectedKey] = useState<string | null>(
+    initialSelectedKey,
+  );
+  // 把选择告诉外层：去设置页再回来时可以恢复同一个会话
+  useEffect(() => {
+    onSelectedKeyChange?.(selectedKey);
+  }, [onSelectedKeyChange, selectedKey]);
   const [selectionMode, setSelectionMode] = useState(false);
   const [checkedKeys, setCheckedKeys] = useState<Set<string>>(() => new Set());
   const [deleteTargets, setDeleteTargets] = useState<DeleteTarget[] | null>(
@@ -316,6 +331,12 @@ export function SessionManagerPage({
       ) ?? null,
     [selectedKey, visibleSessions],
   );
+  // 没有选中的会话时（首次打开、筛选后当前会话不在列表里、删除了当前会话）
+  // 默认打开最近的一个，进来就有内容可看，不必先点一下列表。
+  useEffect(() => {
+    if (selected || visibleSessions.length === 0) return;
+    setSelectedKey(getSessionKey(visibleSessions[0]));
+  }, [selected, visibleSessions]);
   const transcript = useSessionTranscript(
     selected?.providerId,
     selected?.sourcePath,

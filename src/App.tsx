@@ -92,6 +92,10 @@ function App() {
   const { t } = useTranslation();
   const rt = useReaderT();
   const [page, setPage] = useState<"sessions" | "settings">("sessions");
+  // 会话页去设置页再回来会重新挂载：把选中的会话提到这里，返回时还能是同一个
+  const [selectedSessionKey, setSelectedSessionKey] = useState<string | null>(
+    null,
+  );
   const [filter, setFilter] = useState<ReaderFilter>(readStoredFilter);
   const [expandAll, setExpandAll] = useState(() =>
     readStoredFlag(EXPAND_ALL_STORAGE_KEY),
@@ -223,6 +227,8 @@ function App() {
               filter={filter}
               expandAll={expandAll}
               showInjected={showInjected}
+              initialSelectedKey={selectedSessionKey}
+              onSelectedKeyChange={setSelectedSessionKey}
             />
           )}
         </Suspense>
