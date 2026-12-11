@@ -807,6 +807,9 @@ export function SessionManagerPage({
             }
           >
             <SessionReader
+              // 阅读页的状态都是「这个会话的」：切换会话时按会话重挂载，
+              // 正文回到顶部，查找、折叠和当前轮也不会串到另一个会话。
+              key={getSessionKey(selected)}
               session={selected}
               appName={getProviderLabel(selected.providerId, t)}
               transcript={transcript}

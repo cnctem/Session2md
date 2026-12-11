@@ -93,6 +93,23 @@ const MESSAGES: SessionMessage[] = [
   },
 ];
 
+const CODEX_MESSAGES: SessionMessage[] = [
+  {
+    role: "user",
+    id: "cu1",
+    turnId: "t1",
+    ts: 1_700_000_000_000,
+    blocks: [{ type: "text", text: "codex question" }],
+  },
+  {
+    role: "assistant",
+    id: "ca1",
+    turnId: "t1",
+    ts: 1_700_000_001_000,
+    blocks: [{ type: "text", text: "codex answer" }],
+  },
+];
+
 const renderPage = () => {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -203,6 +220,48 @@ describe("SessionManagerPage", () => {
     expect(markdown).toContain("## User");
     expect(markdown).toContain("hello from the session");
     expect(markdown).toContain("## Assistant");
+  });
+
+  it("starts every newly opened session at the top of its transcript", async () => {
+    vi.mocked(sessionsApi.list).mockResolvedValue([SESSION, CODEX_SESSION]);
+    vi.mocked(sessionsApi.streamMessages).mockImplementation(
+      async (_providerId, sourcePath, onChunk) => {
+        const messages = sourcePath.includes("session-2")
+          ? CODEX_MESSAGES
+          : MESSAGES;
+        onChunk({
+          type: "header",
+          total: messages.length,
+          turns: [],
+          cached: false,
+          parseMs: 0,
+        });
+        onChunk({ type: "messages", start: 0, messages });
+        onChunk({ type: "done", payloadBytes: 128 });
+      },
+    );
+
+    const user = userEvent.setup();
+    renderPage();
+
+    // 两个会话都先读一遍：之后切换时正文直接来自查询缓存
+    await user.click(await screen.findByText("Runtime contract"));
+    await screen.findAllByText("hello from the session");
+    await user.click(screen.getAllByText("Codex contract")[0]);
+    await screen.findAllByText("codex question");
+
+    // 回到已读会话，把正文滚到中间
+    await user.click(screen.getAllByText("Runtime contract")[0]);
+    await screen.findAllByText("hello from the session");
+    const scrolled = screen.getByRole("region", { name: "对话内容" });
+    scrolled.scrollTop = 480;
+
+    // 再打开另一个会话：正文应从顶部开始，而不是继承上一个会话的滚动位置
+    await user.click(screen.getAllByText("Codex contract")[0]);
+    await screen.findAllByText("codex answer");
+    const fresh = screen.getByRole("region", { name: "对话内容" });
+    expect(fresh).not.toBe(scrolled);
+    expect(fresh.scrollTop).toBe(0);
   });
 
   it("warms the content index only after the session list resolves", async () => {
