@@ -59,15 +59,19 @@ export function ThemeProvider({
     const root = window.document.documentElement;
     root.classList.remove("light", "dark");
 
-    if (theme === "system") {
-      const isDark =
-        window.matchMedia &&
-        window.matchMedia("(prefers-color-scheme: dark)").matches;
-      root.classList.add(isDark ? "dark" : "light");
-      return;
-    }
+    const isDark =
+      theme === "dark" ||
+      (theme === "system" &&
+        Boolean(
+          window.matchMedia &&
+            window.matchMedia("(prefers-color-scheme: dark)").matches,
+        ));
 
-    root.classList.add(theme);
+    root.classList.add(isDark ? "dark" : "light");
+    // 原生控件（复选框、单选框、下拉框）跟随 color-scheme 绘制。index.html
+    // 的内联脚本只在启动时写一次，主题在运行中切换时必须同步更新，否则从
+    // 深色切到浅色后原生复选框仍是深色底。
+    root.style.colorScheme = isDark ? "dark" : "light";
   }, [theme]);
 
   useEffect(() => {
@@ -84,6 +88,7 @@ export function ThemeProvider({
       const root = window.document.documentElement;
       root.classList.toggle("dark", mediaQuery.matches);
       root.classList.toggle("light", !mediaQuery.matches);
+      root.style.colorScheme = mediaQuery.matches ? "dark" : "light";
     };
 
     if (theme === "system") {
