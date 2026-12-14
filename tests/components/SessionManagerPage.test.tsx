@@ -644,4 +644,49 @@ describe("SessionManagerPage", () => {
       screen.queryByRole("option", { name: /^Claude/ }),
     ).not.toBeInTheDocument();
   });
+
+  it("switches to the previous and next session with the arrow keys", async () => {
+    vi.mocked(sessionsApi.list).mockResolvedValue([
+      { ...SESSION, lastActiveAt: 1_700_000_000_000 },
+      { ...CODEX_SESSION, lastActiveAt: 1_700_000_900_000 },
+    ]);
+    vi.mocked(sessionsApi.streamMessages).mockImplementation(
+      async (_providerId, sourcePath, onChunk) => {
+        const messages = sourcePath.includes("session-2")
+          ? CODEX_MESSAGES
+          : MESSAGES;
+        onChunk({
+          type: "header",
+          total: messages.length,
+          turns: [],
+          cached: false,
+          parseMs: 0,
+        });
+        onChunk({ type: "messages", start: 0, messages });
+        onChunk({ type: "done", payloadBytes: 128 });
+      },
+    );
+    const user = userEvent.setup();
+    renderPage();
+
+    // 自动选中的是最新的 Codex；先点回较早的 Claude 会话，焦点落在列表行上
+    await user.click(await screen.findByText("Runtime contract"));
+    await screen.findAllByText("hello from the session");
+
+    await user.keyboard("{ArrowUp}");
+    expect(
+      (await screen.findAllByText("codex question")).length,
+    ).toBeGreaterThan(0);
+    await waitFor(() =>
+      expect(document.activeElement).toHaveTextContent("Codex contract"),
+    );
+
+    await user.keyboard("{ArrowDown}");
+    expect(
+      (await screen.findAllByText("hello from the session")).length,
+    ).toBeGreaterThan(0);
+    await waitFor(() =>
+      expect(document.activeElement).toHaveTextContent("Runtime contract"),
+    );
+  });
 });

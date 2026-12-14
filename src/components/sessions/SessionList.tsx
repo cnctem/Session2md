@@ -1,4 +1,11 @@
-import { memo, useMemo, useRef, type ReactNode } from "react";
+import {
+  memo,
+  useCallback,
+  useMemo,
+  useRef,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ChevronRight } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -69,6 +76,9 @@ const hitOf = (
  *
  * 这样选中/勾选/流式消息更新时不必 reconcile 全部会话行；`SessionItem`
  * 仍然由 memo 兜底，配合页面传入的稳定回调，只有属性真正变化的行会重渲染。
+ *
+ * ↑/↓ 在会话行之间移动（跳过分组标题和折叠分组里的会话），仅当焦点在列表
+ * 内时生效：不注册全局监听，阅读区里的 ↑/↓ 仍然是原生滚动。
  */
 export const SessionList = memo(function SessionList({
   groups,
@@ -160,11 +170,82 @@ export const SessionList = memo(function SessionList({
     paddingEnd: 8,
   });
 
+  /** 拍平列表里的会话行：↑/↓ 只在这些行之间移动，分组标题不算一步。 */
+  const sessionRows = useMemo(
+    () =>
+      rows.flatMap((row, rowIndex) =>
+        row.kind === "session" ? [{ rowIndex, session: row.session }] : [],
+      ),
+    [rows],
+  );
+
+  const handleKeyDown = useCallback(
+    (event: KeyboardEvent<HTMLDivElement>) => {
+      if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+      if (
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.defaultPrevented ||
+        selectionMode ||
+        sessionRows.length === 0
+      ) {
+        return;
+      }
+
+      const delta = event.key === "ArrowDown" ? 1 : -1;
+      const current = sessionRows.findIndex(
+        (entry) => getSessionKey(entry.session) === selectedKey,
+      );
+      let targetIndex: number;
+      if (current >= 0) {
+        // 到顶/到底时保持 index 越界，下面直接放行原生滚动
+        targetIndex = current + delta;
+      } else {
+        // 当前会话被折叠在收起的分组里：以可视区锚点继续，按键不至于没反应
+        const anchor = virtualizer.range?.startIndex ?? 0;
+        if (delta > 0) {
+          targetIndex = sessionRows.findIndex(
+            (entry) => entry.rowIndex >= anchor,
+          );
+          if (targetIndex < 0) targetIndex = 0;
+        } else {
+          targetIndex = -1;
+          for (let index = sessionRows.length - 1; index >= 0; index -= 1) {
+            if (sessionRows[index].rowIndex <= anchor) {
+              targetIndex = index;
+              break;
+            }
+          }
+          if (targetIndex < 0) targetIndex = sessionRows.length - 1;
+        }
+      }
+
+      const target = sessionRows[targetIndex];
+      if (!target) return;
+
+      event.preventDefault();
+      onSelect(target.session);
+      virtualizer.scrollToIndex(target.rowIndex, { align: "auto" });
+      // 选择由父组件异步落地；等虚拟列表把目标行滚进来后再交给它焦点，
+      // 否则接着按 Enter/Space 还会作用在旧行上。
+      window.requestAnimationFrame(() => {
+        scrollRef.current
+          ?.querySelector<HTMLElement>(
+            `[data-index="${target.rowIndex}"] [role="button"]`,
+          )
+          ?.focus();
+      });
+    },
+    [onSelect, selectedKey, selectionMode, sessionRows, virtualizer],
+  );
+
   return (
     <div
       ref={scrollRef}
       className="min-h-0 flex-1 overflow-y-auto px-2"
       data-compact={compact ? "true" : undefined}
+      onKeyDown={handleKeyDown}
     >
       {loading ? (
         <p className="p-4 text-caption text-fg-3">{loadingLabel}</p>

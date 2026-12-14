@@ -65,8 +65,10 @@ export const SessionItem = memo(function SessionItem({
       }}
       className={cn(
         "group flex cursor-pointer items-start gap-2.5 rounded-panel border px-3 py-2.5 text-start transition-colors",
+        // 当前会话已经有选中高亮，键盘切换时不再叠一圈蓝色 focus ring；
+        // 非选中行仍保留全局 focus-visible 样式，Tab 聚焦时能看见位置。
         active
-          ? "border-border-strong bg-selected"
+          ? "border-border-strong bg-selected focus-visible:outline-none"
           : "border-transparent hover:bg-subtle",
       )}
     >
