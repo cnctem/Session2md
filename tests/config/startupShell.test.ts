@@ -30,6 +30,20 @@ describe("startup shell", () => {
     expect(config.app.security.csp).toContain(`sha256-${hash}`);
   });
 
+  it("allows session image Blob URLs for display and copying in WebKit", () => {
+    const config = JSON.parse(readProjectFile("src-tauri/tauri.conf.json")) as {
+      app: { security: { csp: string } };
+    };
+    const directives = config.app.security.csp
+      .split(";")
+      .map((directive) => directive.trim().split(/\s+/));
+
+    // WebKit does not match blob: against 'self' under tauri://localhost.
+    for (const name of ["img-src", "connect-src"]) {
+      expect(directives.find(([key]) => key === name)).toContain("blob:");
+    }
+  });
+
   it("keeps the main window hidden until the first frontend paint", () => {
     const config = JSON.parse(readProjectFile("src-tauri/tauri.conf.json")) as {
       app: { windows: Array<{ visible?: boolean }> };
