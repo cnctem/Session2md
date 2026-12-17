@@ -9,7 +9,9 @@
 use super::common::{self, ContentPart, ContentPartKind};
 use super::{blocks, utils};
 use crate::kimi_session::RequestIndex;
-use crate::session_manager::model::{ContentRef, MessageMeta, SessionBlock, ToolStatus};
+use crate::session_manager::model::{
+    ContentRef, ImageRef, ImageSource, MessageMeta, SessionBlock, ToolStatus,
+};
 use crate::session_manager::{SessionMessage, SessionMeta};
 use serde_json::Value;
 use std::{
@@ -206,6 +208,74 @@ struct OrderedMessage {
     message: SessionMessage,
 }
 
+// Kimi stores kimi-file://<id> as media/<id>.<ext> next to agents/.
+// Index regular files only. Never interpret a wire URL as a filesystem path.
+type SessionImages = HashMap<String, ImageRef>;
+
+fn session_images(wire: &Path) -> SessionImages {
+    let mut images = SessionImages::new();
+    let Some(session) = wire
+        .ancestors()
+        .nth(3)
+        .filter(|_| wire.ends_with("agents/main/wire.jsonl"))
+    else {
+        return images;
+    };
+    let media = session.join("media");
+    if !media.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+        return images;
+    }
+    let Ok(entries) = fs::read_dir(media) else {
+        return images;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(id) = path.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        let ext = path
+            .extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or_default();
+        let media_type = match ext.to_ascii_lowercase().as_str() {
+            "png" => "image/png",
+            "jpg" | "jpeg" => "image/jpeg",
+            "webp" => "image/webp",
+            "gif" => "image/gif",
+            "bmp" => "image/bmp",
+            _ => continue,
+        };
+        let Ok(meta) = entry.metadata() else { continue };
+        if !meta.is_file() {
+            continue;
+        }
+        images.insert(
+            id.to_owned(),
+            ImageRef {
+                source: ImageSource::LocalFile {
+                    path: path.to_string_lossy().into_owned(),
+                },
+                media_type: media_type.to_owned(),
+                size: u32::try_from(meta.len()).unwrap_or(u32::MAX),
+                alt: None,
+            },
+        );
+    }
+    images
+}
+
+fn image_ref(part: &Value, images: &SessionImages) -> Option<ImageRef> {
+    if part["type"] != "image_url" {
+        return None;
+    }
+    let data = part.get("data").filter(|v| v.is_object()).unwrap_or(part);
+    let url = data
+        .pointer("/imageUrl/url")
+        .or_else(|| data.pointer("/image_url/url"))?
+        .as_str()?;
+    images.get(url.strip_prefix("kimi-file://")?).cloned()
+}
+
 pub fn load_messages(path: &Path) -> Result<Vec<SessionMessage>, String> {
     let records = read_records(path)?;
     let active = active_records(&records);
@@ -216,10 +286,11 @@ pub fn load_messages(path: &Path) -> Result<Vec<SessionMessage>, String> {
     // A wire written by a newer Kimi build carries the committed projection; otherwise the
     // older context/loop stream is the only source of assistant output.
     let has_projection = active.iter().any(|index| is_projection(&records[*index].1));
+    let images = session_images(path);
     let mut ordered = if has_projection {
-        projection_messages(&records, &active, &requests)
+        projection_messages(&records, &active, &requests, &images)
     } else {
-        legacy_messages(&records, &active, &requests)
+        legacy_messages(&records, &active, &requests, &images)
     };
     ordered.sort_by_key(|entry| (entry.record, entry.part));
     let mut messages: Vec<_> = ordered.into_iter().map(|entry| entry.message).collect();
@@ -253,6 +324,7 @@ fn projection_messages(
     records: &[(utils::JsonlSpan, Value)],
     active: &[usize],
     requests: &RequestIndex,
+    images: &SessionImages,
 ) -> Vec<OrderedMessage> {
     let mut out = Vec::new();
     for &index in active {
@@ -268,18 +340,12 @@ fn projection_messages(
             continue;
         };
         let message_blocks = if role == "tool" {
-            let text = utils::extract_text(&raw["content"]);
-            if text.trim().is_empty() {
-                continue;
-            }
-            vec![blocks::tool_result_block(
-                tool_call_id(raw).unwrap_or_default(),
-                ToolStatus::Success,
-                &text,
-                || content_ref(*span, "/message/message/content"),
-            )]
+            tool_result_blocks(images, raw, &raw["content"], || {
+                content_ref(*span, "/message/message/content")
+            })
         } else {
-            let mut blocks = content_blocks(&raw["content"], "/message/message/content", *span);
+            let mut blocks =
+                content_blocks(images, &raw["content"], "/message/message/content", *span);
             blocks.extend(tool_call_blocks(
                 &raw["toolCalls"],
                 "/message/message/toolCalls",
@@ -335,6 +401,7 @@ fn legacy_messages(
     records: &[(utils::JsonlSpan, Value)],
     active: &[usize],
     requests: &RequestIndex,
+    images: &SessionImages,
 ) -> Vec<OrderedMessage> {
     let mut prompt_ids = HashSet::new();
     for &index in active {
@@ -358,7 +425,7 @@ fn legacy_messages(
         let record_type = record["type"].as_str();
         match record_type {
             Some("turn.prompt") => {
-                let message_blocks = content_blocks(&record["input"], "/input", *span);
+                let message_blocks = content_blocks(images, &record["input"], "/input", *span);
                 if message_blocks.is_empty() {
                     continue;
                 }
@@ -378,7 +445,7 @@ fn legacy_messages(
                 if !matches!(role, "user" | "assistant" | "tool" | "system") {
                     continue;
                 }
-                let message_blocks = context_message_blocks(raw, *span);
+                let message_blocks = context_message_blocks(images, raw, *span);
                 if message_blocks.is_empty() {
                     continue;
                 }
@@ -420,7 +487,8 @@ fn legacy_messages(
                     .or_else(|| event["uuid"].as_str());
                 match event["type"].as_str() {
                     Some("content.part") => {
-                        let message_blocks = content_blocks(&event["part"], "/event/part", *span);
+                        let message_blocks =
+                            content_blocks(images, &event["part"], "/event/part", *span);
                         if message_blocks.is_empty() {
                             continue;
                         }
@@ -452,7 +520,7 @@ fn legacy_messages(
                         let message = SessionMessage::from_blocks(
                             "tool",
                             ts,
-                            vec![loop_tool_result_block(event, *span)],
+                            vec![loop_tool_result_block(images, event, *span)],
                         );
                         out.push(OrderedMessage {
                             record: index,
@@ -469,8 +537,9 @@ fn legacy_messages(
                     record_type,
                     Some("turn.prompt" | "context.append_message" | "context.append_loop_event")
                 ) {
-                    for (part, mut message) in
-                        typed_messages(record, *span, ts).into_iter().enumerate()
+                    for (part, mut message) in typed_messages(images, record, *span, ts)
+                        .into_iter()
+                        .enumerate()
                     {
                         if message.role == "assistant" {
                             message.meta = model_meta(current_model.as_deref());
@@ -488,7 +557,12 @@ fn legacy_messages(
     out
 }
 
-fn typed_messages(record: &Value, span: utils::JsonlSpan, ts: Option<i64>) -> Vec<SessionMessage> {
+fn typed_messages(
+    images: &SessionImages,
+    record: &Value,
+    span: utils::JsonlSpan,
+    ts: Option<i64>,
+) -> Vec<SessionMessage> {
     let Some(message) = record.get("message") else {
         return Vec::new();
     };
@@ -500,6 +574,7 @@ fn typed_messages(record: &Value, span: utils::JsonlSpan, ts: Option<i64>) -> Ve
         "TurnBegin" | "SteerInput" => (
             "user",
             content_blocks(
+                images,
                 payload.get("user_input").unwrap_or(&Value::Null),
                 "/message/payload/user_input",
                 span,
@@ -507,7 +582,7 @@ fn typed_messages(record: &Value, span: utils::JsonlSpan, ts: Option<i64>) -> Ve
         ),
         "TextPart" | "ThinkPart" => (
             "assistant",
-            content_blocks(payload, "/message/payload", span),
+            content_blocks(images, payload, "/message/payload", span),
         ),
         "ToolCall" => (
             "tool",
@@ -516,22 +591,15 @@ fn typed_messages(record: &Value, span: utils::JsonlSpan, ts: Option<i64>) -> Ve
                 .filter_map(generic_block)
                 .collect(),
         ),
-        "ToolResult" => {
-            let text = utils::extract_text(payload.get("content").unwrap_or(payload));
-            (
-                "tool",
-                if text.trim().is_empty() {
-                    Vec::new()
-                } else {
-                    vec![blocks::tool_result_block(
-                        tool_call_id(payload).unwrap_or_default(),
-                        ToolStatus::Success,
-                        &text,
-                        || None,
-                    )]
-                },
-            )
-        }
+        "ToolResult" => (
+            "tool",
+            tool_result_blocks(
+                images,
+                payload,
+                payload.get("content").unwrap_or(payload),
+                || None,
+            ),
+        ),
         _ => return Vec::new(),
     };
     if blocks.is_empty() {
@@ -540,21 +608,18 @@ fn typed_messages(record: &Value, span: utils::JsonlSpan, ts: Option<i64>) -> Ve
     vec![SessionMessage::from_blocks(role, ts, blocks)]
 }
 
-fn context_message_blocks(raw: &Value, span: utils::JsonlSpan) -> Vec<SessionBlock> {
+fn context_message_blocks(
+    images: &SessionImages,
+    raw: &Value,
+    span: utils::JsonlSpan,
+) -> Vec<SessionBlock> {
     let role = common::normalize_role(raw["role"].as_str().unwrap_or_default());
     if role == "tool" {
-        let text = utils::extract_text(&raw["content"]);
-        if text.trim().is_empty() {
-            return Vec::new();
-        }
-        return vec![blocks::tool_result_block(
-            tool_call_id(raw).unwrap_or_default(),
-            ToolStatus::Success,
-            &text,
-            || content_ref(span, "/message/content"),
-        )];
+        return tool_result_blocks(images, raw, &raw["content"], || {
+            content_ref(span, "/message/content")
+        });
     }
-    let mut blocks = content_blocks(&raw["content"], "/message/content", span);
+    let mut blocks = content_blocks(images, &raw["content"], "/message/content", span);
     blocks.extend(tool_call_blocks(
         &raw["toolCalls"],
         "/message/toolCalls",
@@ -563,7 +628,12 @@ fn context_message_blocks(raw: &Value, span: utils::JsonlSpan) -> Vec<SessionBlo
     blocks
 }
 
-fn content_blocks(content: &Value, base: &str, span: utils::JsonlSpan) -> Vec<SessionBlock> {
+fn content_blocks(
+    images: &SessionImages,
+    content: &Value,
+    base: &str,
+    span: utils::JsonlSpan,
+) -> Vec<SessionBlock> {
     match content {
         Value::String(text) => {
             if text.trim().is_empty() {
@@ -575,14 +645,22 @@ fn content_blocks(content: &Value, base: &str, span: utils::JsonlSpan) -> Vec<Se
         Value::Array(items) => items
             .iter()
             .enumerate()
-            .flat_map(|(index, item)| part_blocks(item, &format!("{base}/{index}"), span))
+            .flat_map(|(index, item)| part_blocks(images, item, &format!("{base}/{index}"), span))
             .collect(),
-        Value::Object(_) => part_blocks(content, base, span),
+        Value::Object(_) => part_blocks(images, content, base, span),
         _ => Vec::new(),
     }
 }
 
-fn part_blocks(part: &Value, pointer: &str, span: utils::JsonlSpan) -> Vec<SessionBlock> {
+fn part_blocks(
+    images: &SessionImages,
+    part: &Value,
+    pointer: &str,
+    span: utils::JsonlSpan,
+) -> Vec<SessionBlock> {
+    if let Some(image) = image_ref(part, images) {
+        return vec![SessionBlock::Image { image }];
+    }
     let part_type = part["type"].as_str().unwrap_or_default();
     let data = part
         .get("data")
@@ -731,12 +809,48 @@ fn loop_tool_call_block(event: &Value, span: utils::JsonlSpan) -> SessionBlock {
     })
 }
 
-fn loop_tool_result_block(event: &Value, span: utils::JsonlSpan) -> SessionBlock {
+fn result_images(content: &Value, images: &SessionImages) -> Vec<ImageRef> {
+    let parts = content
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_else(|| std::slice::from_ref(content));
+    parts
+        .iter()
+        .filter_map(|part| image_ref(part, images))
+        .collect()
+}
+
+fn tool_result_blocks(
+    images: &SessionImages,
+    raw: &Value,
+    content: &Value,
+    full: impl FnOnce() -> Option<ContentRef>,
+) -> Vec<SessionBlock> {
+    let text = utils::extract_text(content);
+    let attachments = result_images(content, images);
+    if text.trim().is_empty() && attachments.is_empty() {
+        return Vec::new();
+    }
+    let mut block = blocks::tool_result_block(
+        tool_call_id(raw).unwrap_or_default(),
+        ToolStatus::Success,
+        &text,
+        full,
+    );
+    if let SessionBlock::ToolResult { images, .. } = &mut block {
+        *images = attachments;
+    }
+    vec![block]
+}
+
+fn loop_tool_result_block(
+    images: &SessionImages,
+    event: &Value,
+    span: utils::JsonlSpan,
+) -> SessionBlock {
     let result = event.get("result").unwrap_or(&Value::Null);
-    let text = result
-        .get("output")
-        .map(|output| utils::extract_text(output))
-        .unwrap_or_else(|| utils::extract_text(result));
+    let output = result.get("output").unwrap_or(result);
+    let text = utils::extract_text(output);
     let status = if result["isError"].as_bool() == Some(true) {
         ToolStatus::Error
     } else {
@@ -753,7 +867,13 @@ fn loop_tool_result_block(event: &Value, span: utils::JsonlSpan) -> SessionBlock
         &text,
         || content_ref(span, pointer),
     );
-    if let SessionBlock::ToolResult { duration_ms, .. } = &mut block {
+    if let SessionBlock::ToolResult {
+        duration_ms,
+        images: attachments,
+        ..
+    } = &mut block
+    {
+        *attachments = result_images(output, images);
         *duration_ms = result["durationMs"]
             .as_u64()
             .or_else(|| event["durationMs"].as_u64());
@@ -944,6 +1064,80 @@ fn append_index_tombstone(root: &Path, session_id: &str) -> std::io::Result<()> 
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn kimi_file_prompt_renders_once_and_loads_the_session_image() {
+        use crate::session_manager::content::{load_image, SourceLocation, ValidatedSource};
+
+        let home = tempfile::tempdir().unwrap();
+        let root = home.path().canonicalize().unwrap().join("sessions");
+        let dir = root.join("workspace/session");
+        fs::create_dir_all(dir.join("agents/main")).unwrap();
+        fs::create_dir_all(dir.join("media")).unwrap();
+        let bytes = include_bytes!("../../../icons/32x32.png");
+        fs::write(dir.join("media/f_test.png"), bytes).unwrap();
+        let wire = dir.join("agents/main/wire.jsonl");
+        let parts = json!([
+            {"type":"image_url","imageUrl":{"url":"kimi-file://f_test"}},
+            {"type":"text","text":"Describe this"}
+        ]);
+        let prompt = json!({"type":"turn.prompt","promptId":"p","input":parts});
+        let context = json!({"type":"context.append_message","message":{"id":"p","role":"user","content":parts}});
+        fs::write(&wire, format!("{prompt}\n{context}\n")).unwrap();
+        let messages = load_messages(&wire).unwrap();
+        assert_eq!(messages.len(), 1);
+        let [SessionBlock::Image { image }, SessionBlock::Text { text, .. }] =
+            messages[0].blocks.as_slice()
+        else {
+            panic!("expected one image followed by the prompt");
+        };
+        assert_eq!(text, "Describe this");
+        assert_eq!(image.media_type, "image/png");
+        assert_eq!(image.size as usize, bytes.len());
+        let source = ValidatedSource {
+            provider_id: "kimi".into(),
+            raw: wire.to_string_lossy().into_owned(),
+            location: SourceLocation::Path { path: wire, root },
+        };
+        assert_eq!(load_image(&source, image).unwrap(), bytes);
+    }
+
+    #[test]
+    fn kimi_projected_images_are_scoped_to_the_session_media_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let wire = dir.path().join("agents/main/wire.jsonl");
+        fs::create_dir_all(wire.parent().unwrap()).unwrap();
+        let media = dir.path().join("media");
+        fs::create_dir(&media).unwrap();
+        fs::write(media.join("f_test.jpg"), b"jpeg").unwrap();
+        fs::write(dir.path().join("outside.png"), b"outside").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("../outside.png", media.join("link.png")).unwrap();
+        let part =
+            |id: &str| json!({"type":"image_url","imageUrl":{"url":format!("kimi-file://{id}")}});
+        let user = json!({"type":"human.agent.message.appended","message":{"message":{"role":"user","content":[
+            part("../outside"), part("missing"), part("link"), part("f_test"), {"type":"text","text":"Still here"}
+        ]}}});
+        let tool = json!({"type":"agent.message.appended","message":{"message":{"role":"tool","content":[part("f_test")]}}});
+        fs::write(&wire, format!("{user}\n{tool}\n")).unwrap();
+        let messages = load_messages(&wire).unwrap();
+        assert_eq!(messages.len(), 2);
+        assert!(messages[0].content.contains("Still here"));
+        let images: Vec<_> = messages[0]
+            .blocks
+            .iter()
+            .filter_map(|block| match block {
+                SessionBlock::Image { image } => Some(image),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(images.len(), 1);
+        assert_eq!(images[0].media_type, "image/jpeg");
+        assert!(
+            matches!(&messages[1].blocks[0], SessionBlock::ToolResult { images, .. } if images.len() == 1)
+        );
+    }
+
     #[test]
     fn kimi_sessions_use_native_state_and_committed_messages_once() {
         let home = tempfile::tempdir().unwrap();
