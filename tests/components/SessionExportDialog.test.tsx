@@ -53,6 +53,9 @@ describe("SessionExportDialog", () => {
     expect(screen.getByText("markdown 文档布局契约")).toBeInTheDocument();
     expect(screen.getByText("Runtime contract")).toBeInTheDocument();
 
+    fireEvent.click(
+      screen.getByRole("button", { name: "Session2md（扁平对话）" }),
+    );
     fireEvent.click(screen.getByRole("checkbox", { name: "包含思考内容" }));
     await waitFor(() =>
       expect(readStoredOptions()).toMatchObject({
@@ -74,6 +77,9 @@ describe("SessionExportDialog", () => {
     renderDialog();
 
     expect(
+      screen.getByRole("checkbox", { name: "包含工具参数" }),
+    ).toBeInTheDocument();
+    expect(
       screen.getByRole("checkbox", { name: "包含思考内容" }),
     ).toBeChecked();
   });
@@ -85,17 +91,9 @@ describe("SessionExportDialog", () => {
     expect(dialog.contains(document.activeElement)).toBe(false);
   });
 
-  it("only offers thinking for the CC Switch format", async () => {
+  it("defaults to CC Switch and only offers thinking for that format", async () => {
     const onExport = vi.fn().mockResolvedValue(undefined);
     renderDialog(onExport);
-
-    expect(
-      screen.getByRole("checkbox", { name: "包含工具参数" }),
-    ).toBeInTheDocument();
-
-    fireEvent.click(
-      screen.getByRole("button", { name: "CC Switch（按轮次）" }),
-    );
 
     expect(
       screen.queryByRole("checkbox", { name: "包含工具参数" }),
@@ -121,6 +119,9 @@ describe("SessionExportDialog", () => {
   it("resets the content options to their defaults", async () => {
     renderDialog();
 
+    fireEvent.click(
+      screen.getByRole("button", { name: "Session2md（扁平对话）" }),
+    );
     const toolInputs = screen.getByRole("checkbox", { name: "包含工具参数" });
     const reset = screen.getByRole("button", { name: "恢复默认" });
 

@@ -199,7 +199,7 @@ describe("SessionManagerPage", () => {
     vi.unstubAllGlobals();
   });
 
-  it("opens a session, renders its transcript, and exports Markdown", async () => {
+  it("opens a session, renders its transcript, and exports flat Markdown", async () => {
     const user = userEvent.setup();
     renderPage();
 
@@ -213,6 +213,9 @@ describe("SessionManagerPage", () => {
 
     await user.click(screen.getByRole("button", { name: /Markdown/ }));
     expect(await screen.findByText("导出会话")).toBeInTheDocument();
+    await user.click(
+      screen.getByRole("button", { name: "Session2md（扁平对话）" }),
+    );
     await user.click(screen.getByRole("button", { name: "导出" }));
 
     await waitFor(() => expect(sessionsApi.exportMarkdown).toHaveBeenCalled());
