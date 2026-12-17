@@ -628,6 +628,45 @@ pub fn load_image(source: &ValidatedSource, image: &ImageRef) -> Result<Vec<u8>,
             let encoded = resolve_content_ref(source, content)?;
             decode_inline_image(&encoded, MAX_IMAGE_BYTES)
         }
+        ImageSource::DshAttachment { attachment_id } => {
+            use super::model::SessionBlock;
+            use sha2::{Digest, Sha256};
+
+            if source.provider_id != "dsh" {
+                return Err(OUTSIDE.into());
+            }
+            let hash = super::providers::dsh::attachment_hash(attachment_id).ok_or(OUTSIDE)?;
+            // 附件库由所有会话共享。只允许读取当前会话中解析出的图片，复用正文缓存。
+            let loaded = super::load_transcript("dsh", &source.raw)?;
+            let referenced = loaded
+                .transcript
+                .messages
+                .iter()
+                .flat_map(|m| &m.blocks)
+                .any(|block| match block {
+                    SessionBlock::Image { image: found } => found == image,
+                    SessionBlock::ToolResult { images, .. } => images.contains(image),
+                    _ => false,
+                });
+            if !referenced {
+                return Err(STALE.into());
+            }
+            let base = crate::dsh_config::data_dir()
+                .canonicalize()
+                .map_err(|_| OUTSIDE)?;
+            let path = base
+                .join("attachments/v1/objects")
+                .join(&hash[..2])
+                .join(hash);
+            if path.canonicalize().map_err(|_| "图片文件不存在")? != path {
+                return Err(OUTSIDE.into());
+            }
+            let bytes = read_limited(&path, MAX_IMAGE_BYTES, TOO_LARGE_IMAGE)?;
+            if format!("{:x}", Sha256::digest(&bytes)) != hash {
+                return Err(STALE.into());
+            }
+            Ok(bytes)
+        }
         ImageSource::LocalFile { path } => {
             let canonical = canonical_local_image(path)?;
             let mut allowed = local_image_dirs(source);

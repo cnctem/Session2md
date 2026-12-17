@@ -375,6 +375,8 @@ pub struct ImageRef {
 pub enum ImageSource {
     /// base64 内联在源记录里（Claude image / tool_result image、Codex input_image data URL、Pi toolResult image）
     Inline { content: ContentRef },
+    /// DeepSeek Harness 的内容寻址附件，原始文件名不参与路径解析。
+    DshAttachment { attachment_id: String },
     /// 本地文件（Codex ImageView、Claude tool-results/*.jpg、Markdown 里的 file://）
     LocalFile { path: String },
 }

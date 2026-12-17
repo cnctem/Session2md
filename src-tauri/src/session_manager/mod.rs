@@ -724,6 +724,69 @@ mod tests {
 
     #[test]
     #[serial_test::serial]
+    fn dsh_images_load_only_verified_attachments_from_the_current_session() {
+        use super::model::{ImageSource, SessionBlock};
+        use serde_json::json;
+        use sha2::{Digest, Sha256};
+        use std::fs;
+
+        let temp = tempfile::tempdir().unwrap();
+        crate::session2md_settings::set_test_directory_override(
+            "dsh",
+            Some(temp.path().to_owned()),
+        );
+        let _guard = TestDirectoryOverride("dsh");
+        let dir = temp.path().join("sessions/project/test");
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("session.v4.jsonl.zstd");
+        let bytes = include_bytes!("../../icons/32x32.png");
+        let hash = format!("{:x}", Sha256::digest(bytes));
+        let id = format!("sha256:{hash}");
+        let header = json!({"type":"session","version":4,"id":"test"});
+        let question = json!({"type":"user/message","data":{"source":{"kind":"user"},"content":[
+            {"type":"image","attachment":{"attachmentId":id,"mediaType":"image/png","bytes":bytes.len(),"name":"test.png"}},
+            {"type":"text","text":"Describe this"}
+        ]}});
+        let log = format!("{header}\n{question}\n");
+        fs::write(&path, zstd::encode_all(log.as_bytes(), 1).unwrap()).unwrap();
+        assert_eq!(
+            dsh::scan_sessions()[0].title.as_deref(),
+            Some("Describe this")
+        );
+        let source = content::validate_source("dsh", &path.to_string_lossy()).unwrap();
+        let loaded = load_transcript("dsh", &source.raw).unwrap();
+        let SessionBlock::Image { image } = &loaded.transcript.messages[0].blocks[0] else {
+            panic!("missing DSH image");
+        };
+        assert_eq!(
+            serde_json::to_value(&image.source).unwrap(),
+            json!({"kind":"dsh_attachment","attachmentId":id})
+        );
+        assert_eq!(image.alt.as_deref(), Some("test.png"));
+        assert_eq!(image.size as usize, bytes.len());
+        assert!(content::load_image(&source, image).is_err());
+
+        let objects = temp.path().join("attachments/v1/objects");
+        let object = objects.join(&hash[..2]).join(&hash);
+        fs::create_dir_all(object.parent().unwrap()).unwrap();
+        fs::write(&object, bytes).unwrap();
+        assert_eq!(content::load_image(&source, image).unwrap(), bytes);
+        fs::write(&object, b"corrupt").unwrap();
+        assert!(content::load_image(&source, image).is_err());
+
+        let other = format!("{:x}", Sha256::digest(b"other"));
+        let other_object = objects.join(&other[..2]).join(&other);
+        fs::create_dir_all(other_object.parent().unwrap()).unwrap();
+        fs::write(other_object, b"other").unwrap();
+        let mut forged = image.clone();
+        forged.source = ImageSource::DshAttachment {
+            attachment_id: format!("sha256:{other}"),
+        };
+        assert!(content::load_image(&source, &forged).is_err());
+    }
+
+    #[test]
+    #[serial_test::serial]
     fn cline_sessions_flow_through_validate_and_load_transcript() {
         let temp = tempfile::tempdir().unwrap();
         crate::session2md_settings::set_test_directory_override(

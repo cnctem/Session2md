@@ -532,6 +532,7 @@ export type ContentRef =
 
 export type ImageSource =
   | { kind: "inline"; content: ContentRef }
+  | { kind: "dsh_attachment"; attachmentId: string }
   | { kind: "local_file"; path: string };
 
 export interface ImageRef {

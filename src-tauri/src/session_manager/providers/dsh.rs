@@ -1,7 +1,7 @@
 //! Read-only DeepSeek Harness session browser; native Web UI owns resume/delete.
 use super::{blocks, utils};
 use crate::session_manager::{
-    model::{ContentRef, MessageMeta, SessionBlock, ToolStatus},
+    model::{ContentRef, ImageRef, ImageSource, MessageMeta, SessionBlock, ToolStatus},
     SessionMessage, SessionMeta,
 };
 use serde_json::Value;
@@ -161,7 +161,26 @@ fn scan_with_status(root: &Path, status: &mut utils::ScanStatus) -> Vec<SessionM
     PARSE_CACHE.scan_with_status(files(root), |path| scan_session_file(root, path), status)
 }
 
-/// 只读元数据：解压/解析整份会话在首次扫描时不可避免，之后由 `PARSE_CACHE` 复用。
+fn session_title(messages: &[SessionMessage]) -> Option<String> {
+    let question = messages.iter().find(|m| m.role == "user" && !m.injected)?;
+    // 图片常排在文字之前，标题优先保留提问正文。
+    let text = question
+        .blocks
+        .iter()
+        .filter_map(|block| match block {
+            SessionBlock::Text { text, .. } if !text.trim().is_empty() => Some(text.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    let title = if text.is_empty() {
+        &question.content
+    } else {
+        &text
+    };
+    Some(utils::truncate_summary(title, utils::TITLE_MAX_CHARS))
+}
+
 fn scan_session_file(root: &Path, path: &Path) -> std::io::Result<Option<SessionMeta>> {
     let (data, file_modified_at) = read_session_prefix(path, METADATA_PREFIX_BYTES)
         .map_err(|message| std::io::Error::new(std::io::ErrorKind::InvalidData, message))?;
@@ -183,12 +202,7 @@ fn scan_session_file(root: &Path, path: &Path) -> std::io::Result<Option<Session
         Ok(messages) => Some(messages),
         Err(_) => return Ok(None),
     };
-    let mut title = messages.as_ref().and_then(|messages| {
-        messages
-            .iter()
-            .find(|message| message.role == "user" && !message.injected)
-            .map(|message| utils::truncate_summary(&message.content, utils::TITLE_MAX_CHARS))
-    });
+    let mut title = messages.as_deref().and_then(session_title);
     // 极少数会话把首条提问埋在很长前缀之后；只有确实截断时才回退整份解析。
     if title.is_none() && data.len() >= METADATA_PREFIX_BYTES {
         title =
@@ -196,14 +210,8 @@ fn scan_session_file(root: &Path, path: &Path) -> std::io::Result<Option<Session
                 std::io::Error::new(std::io::ErrorKind::InvalidData, message)
             })?)
             .ok()
-            .and_then(|messages| {
-                messages
-                    .iter()
-                    .find(|message| message.role == "user" && !message.injected)
-                    .map(|message| {
-                        utils::truncate_summary(&message.content, utils::TITLE_MAX_CHARS)
-                    })
-            });
+            .as_deref()
+            .and_then(session_title);
     }
     let deletable = header["origin"].as_str() != Some("subagent")
         && path
@@ -327,6 +335,42 @@ pub fn delete_session(root: &Path, path: &Path, session_id: &str) -> Result<bool
     Ok(true)
 }
 
+pub(crate) fn attachment_hash(id: &str) -> Option<&str> {
+    let hash = id.strip_prefix("sha256:")?;
+    (hash.len() == 64 && hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
+        .then_some(hash)
+}
+
+fn image_ref(part: &Value) -> Option<ImageRef> {
+    if part["type"] != "image" {
+        return None;
+    }
+    let attachment = &part["attachment"];
+    let id = attachment["attachmentId"].as_str()?;
+    attachment_hash(id)?;
+    let media_type = attachment["mediaType"].as_str()?;
+    if !matches!(
+        media_type,
+        "image/jpeg" | "image/png" | "image/webp" | "image/gif" | "image/bmp" | "image/avif"
+    ) {
+        return None;
+    }
+    Some(ImageRef {
+        source: ImageSource::DshAttachment {
+            attachment_id: id.to_owned(),
+        },
+        media_type: media_type.to_owned(),
+        size: attachment["bytes"]
+            .as_u64()
+            .and_then(|n| n.try_into().ok())
+            .unwrap_or(0),
+        alt: attachment["name"]
+            .as_str()
+            .filter(|s| !s.trim().is_empty())
+            .map(str::to_owned),
+    })
+}
+
 fn parse_messages(data: &[u8]) -> Result<Vec<SessionMessage>, String> {
     let mut messages = vec![];
     let mut seen = HashSet::new();
@@ -367,7 +411,7 @@ fn parse_messages(data: &[u8]) -> Result<Vec<SessionMessage>, String> {
         };
         if role == "tool" {
             let text = utils::extract_text(&raw["content"]);
-            message_blocks.push(blocks::tool_result_block(
+            let mut result = blocks::tool_result_block(
                 raw["toolCallId"].as_str().unwrap_or_default(),
                 if raw["isError"] == true {
                     ToolStatus::Error
@@ -376,10 +420,25 @@ fn parse_messages(data: &[u8]) -> Result<Vec<SessionMessage>, String> {
                 },
                 &text,
                 || reference(format!("{pointer}/content")),
-            ));
+            );
+            if let SessionBlock::ToolResult { images, .. } = &mut result {
+                images.extend(
+                    raw["content"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(image_ref),
+                );
+            }
+            message_blocks.push(result);
         } else {
             for (index, part) in raw["content"].as_array().into_iter().flatten().enumerate() {
                 match part["type"].as_str() {
+                    Some("image") => {
+                        if let Some(image) = image_ref(part) {
+                            message_blocks.push(SessionBlock::Image { image });
+                        }
+                    }
                     Some("text") => {
                         if let Some(text) = part["text"].as_str() {
                             message_blocks.push(SessionBlock::text(text));
@@ -483,6 +542,28 @@ mod tests {
             SessionBlock::ToolResult { ref call_id, status: ToolStatus::Success, ref preview, .. }
                 if call_id == "call" && preview == "contents"
         ));
+    }
+
+    #[test]
+    fn image_only_questions_and_tool_results_keep_valid_attachments() {
+        let image = json!({"type":"image","attachment":{
+            "attachmentId":format!("sha256:{}", "a".repeat(64)), "mediaType":"image/png"
+        }});
+        let bad = json!({"type":"image","attachment":{
+            "attachmentId":"sha256:../../private", "mediaType":"image/png"
+        }});
+        let question = json!({"type":"user/message","data":{"content":[bad,image]}});
+        let result = json!({"type":"tool/result","data":{"message":{"content":[image,{"type":"text","text":"done"}]}}});
+        let messages = parse_messages(format!("{question}\n{result}\n").as_bytes()).unwrap();
+        assert_eq!(messages.len(), 2);
+        assert!(matches!(
+            messages[0].blocks.as_slice(),
+            [SessionBlock::Image { .. }]
+        ));
+        assert!(
+            matches!(&messages[1].blocks[0], SessionBlock::ToolResult { images, preview, .. }
+            if images.len() == 1 && preview == "done")
+        );
     }
 
     #[test]
