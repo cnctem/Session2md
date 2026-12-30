@@ -1,5 +1,15 @@
 # 上游 Session 同步与换芯实施清单
 
+## 2026-12-30 增量同步
+
+从 Session2md 4.1.0（`66b6efe83`）切出 `sync/upstream-session-4.0.65`，按上游 `4dc4bdc63..0263bbd149451920325bb4fcaa30c52ce78e9a8b` 移植会话相关增量。下次同步从 CC Switch 4.0.65 的 `0263bbd14` 开始比较。
+
+- 加入 Step Code，共 31 个来源。恢复命令只供复制，从专用安装目录识别可执行文件。
+- OpenClaw 同时读取 SQLite 和旧 JSONL，数据库会话由 OpenClaw 管理删除。WorkBuddy 兼容国内版和国际版。Orca 增加 Linux 和 WSL 路径。DSH 过滤子代理，保留回退会话和离线删除。
+- 全文索引空闲时释放连接。目录支持只看章节。阅读器复制与 CC Switch 导出跟随当前视图，扁平导出沿用 Session2md 的选项。
+
+## 2026-12-09 首次移植记录
+
 > 状态：**P1–P5 已完成，P6 自动检查通过；仅剩真机 GUI 手工清单**。本文件是开工前的基线，记录 D1–D9 决策、分阶段动作与验收标准。
 >
 > - 本地基线：`master @ 8f283570b`（Session2md 3.4.0）

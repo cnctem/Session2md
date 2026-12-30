@@ -18,6 +18,7 @@ Session2md erkennt Sitzungen aus den folgenden lokal installierten Tools:
 - OpenClaw
 - Hermes
 - Pi
+- Step Code
 - MiniMax Code
 - DeepSeek Harness
 - Kimi Code

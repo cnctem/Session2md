@@ -913,7 +913,8 @@
     "agy": "Antigravity",
     "codebuddy": "CodeBuddy",
     "copilot": "Copilot CLI",
-    "omp": "Oh My Pi"
+    "omp": "Oh My Pi",
+    "stepcode": "Step Code"
   },
   "appSwitcher": {
     "more": "更多应用"
@@ -1123,6 +1124,7 @@
         "subAgent": "子代理 {{name}}",
         "goal": "目标 · {{status}}",
         "goalPlain": "目标",
+        "coldStorage": "对话内容已被 OpenClaw 归档，请在 OpenClaw 中查看",
         "goalStatus": {
           "active": "进行中",
           "paused": "已暂停",
@@ -1190,6 +1192,7 @@
       "exportFailed": "导出失败：{{error}}",
       "conversationRegion": "对话内容",
       "outlineTitle": "对话目录",
+      "outlineChaptersOnly": "只看章节",
       "outlineToggle": "对话目录",
       "outlineEmptyQuestion": "（只有图片）",
       "outlineSteps": "{{count}} 步",
@@ -1252,6 +1255,7 @@
     "deleteEllipsis": "删除",
     "selectSessionLabel": "选择 {{title}}",
     "agyDeleteHint": "请在 Antigravity 中删除会话，以同步清理运行状态",
+    "openclawDeleteHint": "请在 OpenClaw 中删除此会话，以保持它的数据库和归档一致",
     "mcodeDeleteHint": "请在 MiniMax Code 中删除",
     "codebuddyDeleteHint": "请在 CodeBuddy 中管理此会话：后台任务、团队成员和文件历史都引用它的记录",
     "zcodeDeleteHint": "请在 ZCode 中删除此会话，以保持会话历史和用量记录一致",
@@ -1345,7 +1349,7 @@
     "exportSystem": "包含系统消息",
     "exportModel": "包含模型标签",
     "exportFormatSession2mdHint": "按消息顺序导出，每个角色一个章节。",
-    "exportFormatReaderHint": "按轮次整理提问、步骤和最终回复。",
+    "exportFormatReaderHint": "按轮次导出阅读器当前视图中的内容。",
     "exportReaderNotice": "CC Switch 格式不展开工具参数和输出，也不写入系统消息和模型标签；工具步骤只保留摘要。",
     "exportContentHeading": "内容",
     "exportOptionsReset": "恢复默认",
@@ -1420,7 +1424,8 @@
       "agy": "Antigravity CLI 数据目录",
       "codebuddy": "CodeBuddy 数据目录",
       "copilot": "GitHub Copilot CLI 数据目录",
-      "omp": "Oh My Pi 数据目录"
+      "omp": "Oh My Pi 数据目录",
+      "stepcode": "Step Code 数据目录"
     },
     "autoUpdatePrompt": {
       "title": "自动检查更新",

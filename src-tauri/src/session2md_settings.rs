@@ -7,7 +7,7 @@ use std::path::PathBuf;
 static TEST_DIRECTORY_OVERRIDES: std::sync::LazyLock<std::sync::Mutex<BTreeMap<String, PathBuf>>> =
     std::sync::LazyLock::new(|| std::sync::Mutex::new(BTreeMap::new()));
 
-pub const SESSION_PROVIDER_IDS: [&str; 30] = [
+pub const SESSION_PROVIDER_IDS: [&str; 31] = [
     "codex",
     "claude",
     "gemini",
@@ -27,6 +27,7 @@ pub const SESSION_PROVIDER_IDS: [&str; 30] = [
     "codebuddy",
     "copilot",
     "omp",
+    "stepcode",
     "cursor",
     "kilocode",
     "cline",
@@ -192,13 +193,16 @@ fn settings_path() -> PathBuf {
 /// Session2md's own config directory (`~/Library/Application Support/session2md`
 /// on macOS, `%APPDATA%/session2md` on Windows, `~/.config/session2md` on Linux).
 pub(crate) fn settings_dir() -> PathBuf {
+    if let Some(home) = crate::config::test_home_override() {
+        return home.join(".config/session2md");
+    }
     dirs::config_dir()
         .unwrap_or_else(|| home_dir().join(".config"))
         .join("session2md")
 }
 
 fn home_dir() -> PathBuf {
-    dirs::home_dir().unwrap_or_else(|| PathBuf::from("."))
+    crate::config::get_home_dir()
 }
 
 fn resolve_user_path(value: &str) -> PathBuf {

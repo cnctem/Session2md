@@ -18,6 +18,7 @@ Session2md はオープンソースの [CC Switch](https://github.com/farion1231
 - OpenClaw
 - Hermes
 - Pi
+- Step Code
 - MiniMax Code
 - DeepSeek Harness
 - Kimi Code

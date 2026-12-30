@@ -14,8 +14,7 @@ use crate::error::AppError;
 
 /// User home directory.
 ///
-/// Tests can isolate the home with `SESSION2MD_TEST_HOME`; production ignores
-/// the variable because it is only consulted through [`test_home_override`].
+/// Tests and dev bridge runs may redirect session stores and settings to a temporary home.
 pub fn get_home_dir() -> PathBuf {
     if let Some(home) = test_home_override() {
         return home;
@@ -60,6 +59,34 @@ pub(crate) fn is_wsl_path(path: &Path) -> bool {
         let _ = path;
         false
     }
+}
+
+#[cfg(windows)]
+pub(crate) fn derive_wsl_home_dir(dir: &Path) -> Option<PathBuf> {
+    use std::path::Component;
+
+    if !is_wsl_path(dir) {
+        return None;
+    }
+    // Keep the UNC prefix and share, accepting only /root or /home/<user>.
+    let mut components = dir.components();
+    let mut home: PathBuf = components.by_ref().take(2).collect();
+    let Component::Normal(first) = components.next()? else {
+        return None;
+    };
+    home.push(first);
+    if first == "home" {
+        let Component::Normal(user) = components.next()? else {
+            return None;
+        };
+        home.push(user);
+    } else if first != "root" {
+        return None;
+    }
+    if components.any(|part| part == Component::ParentDir) {
+        return None;
+    }
+    Some(home)
 }
 
 /// SQLite fixtures cannot run when the temporary directory is a WSL share.

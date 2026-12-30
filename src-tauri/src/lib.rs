@@ -29,6 +29,7 @@ mod services;
 mod session2md_settings;
 mod session_manager;
 mod settings;
+mod stepcode_config;
 mod sync_utils;
 #[cfg(test)]
 mod test_support;

@@ -482,7 +482,7 @@ export const SessionReaderToolbar = memo(function SessionReaderToolbar({
                 <button
                   type="button"
                   aria-label={rt("exportMarkdown")}
-                  disabled={turnIndex.length === 0}
+                  disabled={!canCopyMarkdown}
                   onClick={onExportMarkdown}
                   className={cn(readerIconButton, "h-8 w-8")}
                 >

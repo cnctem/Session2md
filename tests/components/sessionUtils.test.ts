@@ -48,12 +48,13 @@ describe("session utils", () => {
     ).toBe("12345678.md");
   });
 
-  it("recognizes the 30 supported providers", () => {
+  it("recognizes the 31 supported providers", () => {
     for (const provider of [
       "agy",
       "codebuddy",
       "copilot",
       "omp",
+      "stepcode",
       "cline",
       "teleagent",
       "zed",
@@ -102,6 +103,22 @@ describe("session utils", () => {
     expect(canDeleteSession(session({ canDelete: false }))).toBe(false);
     expect(canDeleteSession(session({ providerId: "copilot" }))).toBe(false);
     expect(canDeleteSession(session({ providerId: "codebuddy" }))).toBe(false);
+    expect(
+      canDeleteSession(
+        session({
+          providerId: "openclaw",
+          sourcePath: "openclaw-sqlite:/agent/openclaw-agent.sqlite:sid",
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      canDeleteSession(
+        session({
+          providerId: "openclaw",
+          sourcePath: "/agent/sessions/sid.jsonl",
+        }),
+      ),
+    ).toBe(true);
     // Session2md keeps DSH deletion (offline) and only CLI agy sessions.
     expect(canDeleteSession(session({ providerId: "dsh" }))).toBe(true);
     expect(

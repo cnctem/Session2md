@@ -7,7 +7,7 @@ import {
   type ReactNode,
 } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, Loader2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { cn } from "@/lib/utils";
@@ -248,7 +248,16 @@ export const SessionList = memo(function SessionList({
       onKeyDown={handleKeyDown}
     >
       {loading ? (
-        <p className="p-4 text-caption text-fg-3">{loadingLabel}</p>
+        <p
+          role="status"
+          className="flex items-center gap-2 p-4 text-caption text-fg-3"
+        >
+          <Loader2
+            aria-hidden
+            className="h-4 w-4 animate-spin motion-reduce:animate-none"
+          />
+          {loadingLabel}
+        </p>
       ) : rows.length === 0 ? (
         <p className="p-4 text-caption text-fg-3">{emptyLabel}</p>
       ) : (

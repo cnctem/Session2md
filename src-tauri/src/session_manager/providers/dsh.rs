@@ -181,6 +181,14 @@ fn session_title(messages: &[SessionMessage]) -> Option<String> {
     Some(utils::truncate_summary(title, utils::TITLE_MAX_CHARS))
 }
 
+// A parent alone also marks rewind and side conversations that DSH lists independently.
+fn is_subagent(header: &Value) -> bool {
+    header["origin"] == "subagent"
+        || header["delegationDepth"]
+            .as_u64()
+            .is_some_and(|depth| depth > 0)
+}
+
 fn scan_session_file(root: &Path, path: &Path) -> std::io::Result<Option<SessionMeta>> {
     let (data, file_modified_at) = read_session_prefix(path, METADATA_PREFIX_BYTES)
         .map_err(|message| std::io::Error::new(std::io::ErrorKind::InvalidData, message))?;
@@ -193,6 +201,9 @@ fn scan_session_file(root: &Path, path: &Path) -> std::io::Result<Option<Session
         Err(_) => return Ok(None),
     };
     if !matches!(header["type"].as_str(), Some("session" | "header")) {
+        return Ok(None);
+    }
+    if is_subagent(&header) {
         return Ok(None);
     }
     let Some(id) = header["id"].as_str().filter(|id| !id.is_empty()) else {
@@ -213,10 +224,9 @@ fn scan_session_file(root: &Path, path: &Path) -> std::io::Result<Option<Session
             .as_deref()
             .and_then(session_title);
     }
-    let deletable = header["origin"].as_str() != Some("subagent")
-        && path
-            .strip_prefix(root)
-            .is_ok_and(|relative| relative.components().count() == 3);
+    let deletable = path
+        .strip_prefix(root)
+        .is_ok_and(|relative| relative.components().count() == 3);
     Ok(Some(SessionMeta {
         can_delete: deletable,
         provider_id: "dsh".into(),
@@ -300,7 +310,7 @@ pub fn delete_session(root: &Path, path: &Path, session_id: &str) -> Result<bool
     if !matches!(header["type"].as_str(), Some("session" | "header")) {
         return Err("Invalid DeepSeek Harness session header".to_string());
     }
-    if header["origin"].as_str() == Some("subagent") {
+    if is_subagent(&header) {
         return Err("DeepSeek Harness subagent sessions cannot be deleted".to_string());
     }
     let found = header["id"].as_str().unwrap_or_default();
@@ -712,19 +722,44 @@ mod tests {
     }
 
     #[test]
-    fn scan_marks_subagent_sessions_as_not_deletable() {
+    fn subagent_children_are_not_listed_but_rewind_children_are() {
         let temp = tempfile::tempdir().unwrap();
-        write_session_file(temp.path(), "project", "dsh-main", "user");
-        write_session_file(temp.path(), "project", "dsh-child", "subagent");
-        let sessions = scan(temp.path());
-        assert_eq!(sessions.len(), 2);
-        for session in sessions {
-            assert_eq!(
-                session.can_delete,
-                session.session_id == "dsh-main",
-                "{}",
-                session.session_id
-            );
+        let body = fixture()
+            .splitn(2, |byte| *byte == b'\n')
+            .nth(1)
+            .unwrap()
+            .to_vec();
+        for (id, header) in [
+            (
+                "top",
+                json!({"type":"session","version":4,"id":"top","cwd":"/project","createdAt":1000,"delegationDepth":0}),
+            ),
+            (
+                "child",
+                json!({"type":"session","version":4,"id":"child","cwd":"/project","createdAt":1000,"parentSession":"top","origin":"subagent","delegationDepth":1}),
+            ),
+            (
+                "depth-only",
+                json!({"type":"session","version":4,"id":"depth-only","cwd":"/project","createdAt":1000,"parentSession":"top","delegationDepth":2}),
+            ),
+            (
+                "rewind",
+                json!({"type":"session","version":4,"id":"rewind","cwd":"/project","createdAt":1000,"parentSession":"top","origin":"rewind"}),
+            ),
+        ] {
+            let dir = temp.path().join("project").join(id);
+            fs::create_dir_all(&dir).unwrap();
+            let mut bytes = format!("{header}\n").into_bytes();
+            bytes.extend(&body);
+            fs::write(dir.join("session.v4.jsonl"), bytes).unwrap();
         }
+        let sessions = scan(temp.path());
+        assert!(sessions.iter().all(|session| session.can_delete));
+        let mut ids: Vec<_> = sessions
+            .into_iter()
+            .map(|session| session.session_id)
+            .collect();
+        ids.sort();
+        assert_eq!(ids, ["rewind", "top"]);
     }
 }

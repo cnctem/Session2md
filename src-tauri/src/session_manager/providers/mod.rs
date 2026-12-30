@@ -16,6 +16,7 @@ mod opencode_blocks;
 pub(crate) mod opencode_family;
 pub mod pi;
 mod pi_blocks;
+pub mod stepcode;
 pub(crate) mod utils;
 
 pub mod codebuddy;

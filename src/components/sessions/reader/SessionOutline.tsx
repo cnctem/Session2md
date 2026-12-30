@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { Bookmark } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
@@ -176,6 +176,8 @@ export const SessionOutline = memo(function SessionOutline({
 }: SessionOutlineProps) {
   const rt = useReaderT();
   const listRef = useRef<HTMLOListElement>(null);
+  // 长会话里章节散在几百轮中间：可以只留章节，当成一份章节列表用
+  const [chaptersOnly, setChaptersOnly] = useState(false);
 
   const entries = useMemo<SessionTurn[]>(
     () =>
@@ -189,6 +191,18 @@ export const SessionOutline = memo(function SessionOutline({
           turn.aborted,
       ),
     [turns],
+  );
+  const chapterCount = useMemo(
+    () => turns.reduce((count, turn) => count + turn.chapters.length, 0),
+    [turns],
+  );
+  const onlyChapters = chaptersOnly && chapterCount > 0;
+  const shown = useMemo(
+    () =>
+      onlyChapters
+        ? entries.filter((turn) => turn.chapters.length > 0)
+        : entries,
+    [entries, onlyChapters],
   );
 
   // 正文滚到别的轮时，把目录里对应的条目滚进视野；只滚目录自己，不带动外层容器
@@ -205,7 +219,7 @@ export const SessionOutline = memo(function SessionOutline({
     } else if (bottom > list.scrollTop + list.clientHeight) {
       list.scrollTop = bottom - list.clientHeight;
     }
-  }, [activeTurn]);
+  }, [activeTurn, onlyChapters]);
 
   return (
     <nav
@@ -217,12 +231,30 @@ export const SessionOutline = memo(function SessionOutline({
         <span className="ms-1.5 font-normal tabular-nums text-fg-3">
           {entries.length}
         </span>
+        {chapterCount > 0 && (
+          <button
+            type="button"
+            aria-pressed={onlyChapters}
+            onClick={() => setChaptersOnly((only) => !only)}
+            title={rt("outlineChaptersOnly")}
+            className={cn(
+              "ms-auto flex items-center gap-1 rounded-control px-1.5 py-0.5 text-[11px] font-normal tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              onlyChapters
+                ? "bg-subtle text-fg-1"
+                : "text-fg-3 hover:bg-subtle hover:text-fg-1",
+            )}
+          >
+            <Bookmark aria-hidden className="h-3 w-3" strokeWidth={2} />
+            <span className="sr-only">{rt("outlineChaptersOnly")}</span>
+            {chapterCount}
+          </button>
+        )}
       </div>
       <ol
         ref={listRef}
         className="m-0 min-h-0 flex-1 list-none overflow-y-auto scroll-stable overscroll-contain px-2 pb-4"
       >
-        {entries.map((turn) => {
+        {shown.map((turn) => {
           const active = turn.index === activeTurn;
           return (
             <li
@@ -260,13 +292,17 @@ export const SessionOutline = memo(function SessionOutline({
                 </button>
               ))}
 
-              <SessionOutlineQuestion
-                turn={turn}
-                active={active}
-                onJump={onJumpQuestion}
-              />
+              {!onlyChapters && (
+                <>
+                  <SessionOutlineQuestion
+                    turn={turn}
+                    active={active}
+                    onJump={onJumpQuestion}
+                  />
 
-              <SessionOutlineReply turn={turn} onJump={onJumpReply} />
+                  <SessionOutlineReply turn={turn} onJump={onJumpReply} />
+                </>
+              )}
             </li>
           );
         })}

@@ -913,7 +913,8 @@
     "agy": "Antigravity",
     "codebuddy": "CodeBuddy",
     "copilot": "Copilot CLI",
-    "omp": "Oh My Pi"
+    "omp": "Oh My Pi",
+    "stepcode": "Step Code"
   },
   "appSwitcher": {
     "more": "その他のアプリ"
@@ -1123,6 +1124,7 @@
         "subAgent": "サブエージェント {{name}}",
         "goal": "目標 · {{status}}",
         "goalPlain": "目標",
+        "coldStorage": "内容は OpenClaw によりアーカイブ済みです。OpenClaw で確認してください",
         "goalStatus": {
           "active": "進行中",
           "paused": "一時停止",
@@ -1190,6 +1192,7 @@
       "exportFailed": "エクスポートに失敗しました：{{error}}",
       "conversationRegion": "会話の内容",
       "outlineTitle": "会話の目次",
+      "outlineChaptersOnly": "チャプターのみ",
       "outlineToggle": "会話の目次",
       "outlineEmptyQuestion": "（画像のみ）",
       "outlineSteps": "{{count}} ステップ",
@@ -1252,6 +1255,7 @@
     "deleteEllipsis": "削除",
     "selectSessionLabel": "{{title}} を選択",
     "agyDeleteHint": "実行状態も削除するには Antigravity でセッションを削除してください",
+    "openclawDeleteHint": "データベースとアーカイブの整合性を保つため、このセッションは OpenClaw で削除してください",
     "mcodeDeleteHint": "MiniMax Code で削除してください",
     "codebuddyDeleteHint": "このセッションは CodeBuddy で管理してください。バックグラウンドジョブ、チームメンバー、ファイル履歴がその記録を参照しています",
     "zcodeDeleteHint": "履歴と使用量の記録の整合性を保つため、このセッションは ZCode で削除してください",
@@ -1345,7 +1349,7 @@
     "exportSystem": "システムメッセージを含める",
     "exportModel": "モデル名を含める",
     "exportFormatSession2mdHint": "メッセージ順に、ロールごと 1 セクションで出力します。",
-    "exportFormatReaderHint": "質問・ステップ・最終回答をターンごとに整理します。",
+    "exportFormatReaderHint": "現在の表示内容をターンごとに書き出します。",
     "exportReaderNotice": "CC Switch 形式ではツール引数と出力を展開せず、システムメッセージとモデル名も出力しません。ツールステップは要約のみ残ります。",
     "exportContentHeading": "内容",
     "exportOptionsReset": "既定に戻す",
@@ -1420,7 +1424,8 @@
       "agy": "Antigravity CLI ディレクトリ",
       "codebuddy": "CodeBuddy ディレクトリ",
       "copilot": "GitHub Copilot CLI ディレクトリ",
-      "omp": "Oh My Pi ディレクトリ"
+      "omp": "Oh My Pi ディレクトリ",
+      "stepcode": "Step Code ディレクトリ"
     },
     "autoUpdatePrompt": {
       "title": "更新の自動確認",

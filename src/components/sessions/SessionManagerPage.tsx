@@ -14,6 +14,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
   CheckSquare,
   FolderOpen,
+  Loader2,
   RefreshCw,
   Search,
   Settings2,
@@ -546,9 +547,11 @@ export function SessionManagerPage({
           import("./reader/exportMarkdown"),
           import("./reader/agentStyles"),
         ]);
-        const turns = buildTurns(transcript.messages);
+        const style = getAgentReaderStyle(selected.providerId);
+        const turns = buildTurns(transcript.messages, { style });
         return transcriptToMarkdown(formatSessionTitle(selected), turns, {
-          style: getAgentReaderStyle(selected.providerId),
+          style,
+          filter,
           appName: getProviderLabel(selected.providerId, t),
           youLabel: t("sessionManager.you", { defaultValue: "你" }),
           projectDir: selected.projectDir ?? undefined,
@@ -561,8 +564,19 @@ export function SessionManagerPage({
         readBlockText(selected.providerId, selected.sourcePath, ref),
       );
     },
-    [rt, selected, t, transcript.messages],
+    [filter, rt, selected, t, transcript.messages],
   );
+
+  const loadingLabel = t("sessionManager.loadingSessions");
+  const countSpinner = sessionsQuery.isLoading ? (
+    <>
+      <Loader2
+        aria-hidden
+        className="h-3 w-3 animate-spin motion-reduce:animate-none"
+      />
+      <span className="sr-only">{loadingLabel}</span>
+    </>
+  ) : null;
 
   const checkedSessions = useMemo(
     () => sessions.filter((session) => checkedKeys.has(getSessionKey(session))),
@@ -660,7 +674,7 @@ export function SessionManagerPage({
                     {selectedProvider?.label}
                   </span>
                   <span className="ms-auto shrink-0 text-badge text-fg-3 max-lg:hidden">
-                    {selectedProvider?.count}
+                    {countSpinner ?? selectedProvider?.count}
                   </span>
                 </span>
               </SelectTrigger>
@@ -682,7 +696,7 @@ export function SessionManagerPage({
                           {option.label}
                         </span>
                         <span className="shrink-0 text-badge tabular-nums text-fg-3">
-                          {option.count}
+                          {countSpinner ?? option.count}
                         </span>
                       </span>
                     </SelectItem>
@@ -773,7 +787,7 @@ export function SessionManagerPage({
           onSelect={selectSession}
           onToggleChecked={toggleSessionChecked}
           loading={sessionsQuery.isLoading}
-          loadingLabel={t("common.loading", { defaultValue: "加载中…" })}
+          loadingLabel={loadingLabel}
           emptyLabel={t("sessionManager.empty", {
             defaultValue: "没有匹配的会话",
           })}

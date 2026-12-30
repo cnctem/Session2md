@@ -257,6 +257,13 @@ pub fn resolved_directories() -> BTreeMap<String, String> {
             crate::copilot_config::copilot_dir().display().to_string(),
         ),
         (
+            "stepcode".to_string(),
+            crate::stepcode_config::get_stepcode_config_root()
+                .unwrap_or_else(|_| home_dir().join(".stepcode"))
+                .display()
+                .to_string(),
+        ),
+        (
             "omp".to_string(),
             crate::omp_config::get_omp_agent_dir()
                 .map(|path| path.display().to_string())

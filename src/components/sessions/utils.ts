@@ -5,7 +5,7 @@ import type { SessionMeta, SessionTextRange } from "@/types";
 
 export const UNKNOWN_PROJECT_DIR_KEY = "__unknown_project_dir__";
 
-/** 会话来源：18 个应用（Claude Desktop 没有自己的会话记录，用 Claude Code 的）。 */
+/** 会话浏览器支持的来源。 */
 export const SESSION_APP_IDS = [
   "claude",
   "codex",
@@ -14,6 +14,7 @@ export const SESSION_APP_IDS = [
   "gemini",
   "pi",
   "omp",
+  "stepcode",
   "grokbuild",
   "openclaw",
   "mcode",
@@ -52,15 +53,19 @@ export const SESSION_SOURCE_PATHS: Record<SessionAppId, string[]> = {
   gemini: ["~/.gemini/tmp/<project>/chats"],
   grokbuild: ["~/.grok/sessions", "~/.grok/archived_sessions"],
   opencode: ["~/.local/share/opencode"],
-  openclaw: ["~/.openclaw/agents/<agent>/sessions"],
+  openclaw: [
+    "~/.openclaw/agents/<agent>/agent/openclaw-agent.sqlite",
+    "~/.openclaw/agents/<agent>/sessions",
+  ],
   hermes: ["~/.hermes/state.db", "~/.hermes/sessions"],
   pi: ["~/.pi/agent/sessions"],
   omp: ["~/.omp/agent/sessions"],
+  stepcode: ["~/.stepcode/agent/sessions"],
   mcode: ["~/.minimax"],
   kimi: ["~/.kimi-code/sessions"],
   codebuddy: ["~/.codebuddy/projects"],
   dsh: ["~/.dsh/sessions/<project>/<session>/session.v*.jsonl[.zstd]"],
-  workbuddy: ["~/.workbuddy/projects"],
+  workbuddy: ["~/.workbuddy/projects", "~/.workbuddy-ai/projects"],
   zcode: ["~/.zcode/cli/db/db.sqlite"],
   // 国际版和国内版的会话都列出来
   qoder: ["~/.qoder/projects", "~/.qoder-cn/projects"],
@@ -70,6 +75,7 @@ export const SESSION_SOURCE_PATHS: Record<SessionAppId, string[]> = {
     "~/.gemini/antigravity-ide/brain/<conversation>/.system_generated/logs",
     "~/.gemini/antigravity-acp/brain/<conversation>/.system_generated/logs",
     "~/.t3/userdata/providers/antigravity/<instance>/antigravity-acp/brain/<conversation>/.system_generated/logs",
+    "~/.orca/agy-sessions/<chat>/brain/<conversation>/.system_generated/logs",
     "<app data>/orca/agy-sessions/<chat>/brain/<conversation>/.system_generated/logs",
   ],
   copilot: ["~/.copilot/session-state"],
@@ -108,12 +114,20 @@ const agyDeleteBlocked = (session: SessionMeta) =>
 /** 不能在 CC Switch 里删除时，提示去哪里删的文案 key。 */
 export const nativeDeleteHintKey = (
   session: SessionMeta,
-): string | undefined =>
-  session.providerId === "agy"
-    ? agyDeleteBlocked(session)
+): string | undefined => {
+  if (session.providerId === "agy") {
+    return agyDeleteBlocked(session)
       ? "sessionManager.agyDeleteHint"
-      : undefined
-    : NATIVE_DELETE_HINT_KEYS[session.providerId];
+      : undefined;
+  }
+  // OpenClaw 数据库里的会话由它的 Gateway 管理；旧版的 JSONL 会话仍可在这里删
+  if (session.providerId === "openclaw") {
+    return session.sourcePath?.startsWith("openclaw-sqlite:")
+      ? "sessionManager.openclawDeleteHint"
+      : undefined;
+  }
+  return NATIVE_DELETE_HINT_KEYS[session.providerId];
+};
 
 export const canDeleteSession = (session: SessionMeta) =>
   Boolean(session.sourcePath) &&

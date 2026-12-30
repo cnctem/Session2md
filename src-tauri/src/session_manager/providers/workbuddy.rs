@@ -30,16 +30,19 @@ use super::utils::{
     for_each_jsonl_value, parse_timestamp_to_ms, truncate_summary, TITLE_MAX_CHARS,
 };
 
-pub(crate) fn projects_dir() -> PathBuf {
-    crate::workbuddy_config::data_dir().join("projects")
-}
-
 pub(crate) fn session_roots() -> Vec<PathBuf> {
-    vec![projects_dir()]
+    crate::workbuddy_config::data_dirs()
+        .into_iter()
+        .map(|dir| dir.join("projects"))
+        .collect()
 }
 
 pub fn scan_sessions() -> Vec<SessionMeta> {
-    scan(&projects_dir())
+    let mut sessions = Vec::new();
+    for dir in session_roots() {
+        sessions.extend(scan(&dir));
+    }
+    sessions
 }
 
 /// 每个项目目录下的顶层 `*.jsonl`（子目录里的子代理记录不是独立会话）。

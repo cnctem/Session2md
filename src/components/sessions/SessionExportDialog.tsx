@@ -214,7 +214,7 @@ export function SessionExportDialog({
   const formatHint =
     options.format === "reader"
       ? t("sessionManager.exportFormatReaderHint", {
-          defaultValue: "按轮次整理提问、步骤和最终回复。",
+          defaultValue: "按轮次导出阅读器当前视图中的内容。",
         })
       : t("sessionManager.exportFormatSession2mdHint", {
           defaultValue: "按消息顺序导出，每个角色一个章节。",

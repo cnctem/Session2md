@@ -18,6 +18,7 @@ import ompSvg from "@/icons/extracted/omp.svg?raw";
 import piSvg from "@/icons/extracted/pi.svg?raw";
 import qoderSvg from "@/icons/extracted/qoder.svg?raw";
 import qwenSvg from "@/icons/extracted/qwen.svg?raw";
+import stepfunSvg from "@/icons/extracted/stepfun.svg?raw";
 import workbuddySvg from "@/icons/extracted/workbuddy.svg?raw";
 import zcodeUrl from "@/icons/extracted/zcode.png";
 import type { SessionProviderId } from "@/lib/sessionProviders";
@@ -80,6 +81,7 @@ export const SESSION_PROVIDER_ICON_ASSETS = {
     content: githubcopilotSvg,
   },
   omp: { kind: "svg", name: "Oh My Pi", content: ompSvg },
+  stepcode: { kind: "svg", name: "Step Code", content: stepfunSvg },
   reasonix: {
     kind: "svg",
     name: "Reasonix",

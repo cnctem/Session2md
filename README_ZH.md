@@ -18,6 +18,7 @@ Session2md 可以从以下本地工具发现会话：
 - OpenClaw
 - Hermes
 - Pi
+- Step Code
 - MiniMax Code
 - DeepSeek Harness
 - Kimi Code

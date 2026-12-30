@@ -913,7 +913,8 @@
     "agy": "Antigravity",
     "codebuddy": "CodeBuddy",
     "copilot": "Copilot CLI",
-    "omp": "Oh My Pi"
+    "omp": "Oh My Pi",
+    "stepcode": "Step Code"
   },
   "appSwitcher": {
     "more": "More apps"
@@ -1123,6 +1124,7 @@
         "subAgent": "Subagent {{name}}",
         "goal": "Goal · {{status}}",
         "goalPlain": "Goal",
+        "coldStorage": "OpenClaw has archived this content. View it in OpenClaw",
         "goalStatus": {
           "active": "Active",
           "paused": "Paused",
@@ -1190,6 +1192,7 @@
       "exportFailed": "Export failed: {{error}}",
       "conversationRegion": "Conversation content",
       "outlineTitle": "Conversation",
+      "outlineChaptersOnly": "Chapters only",
       "outlineToggle": "Conversation outline",
       "outlineEmptyQuestion": "(images only)",
       "outlineSteps": "{{count}} steps",
@@ -1252,6 +1255,7 @@
     "deleteEllipsis": "Delete",
     "selectSessionLabel": "Select {{title}}",
     "agyDeleteHint": "Delete this session in Antigravity to also remove its runtime state",
+    "openclawDeleteHint": "Delete this session in OpenClaw so its database and archives stay consistent",
     "mcodeDeleteHint": "Delete it in MiniMax Code",
     "codebuddyDeleteHint": "Manage this session in CodeBuddy: background jobs, teammates and file history refer to its transcript",
     "zcodeDeleteHint": "Delete this session in ZCode so its history and usage records stay consistent",
@@ -1345,7 +1349,7 @@
     "exportSystem": "Include system messages",
     "exportModel": "Include model labels",
     "exportFormatSession2mdHint": "Flat export in message order, one section per role.",
-    "exportFormatReaderHint": "Organize by turn: question, steps, and final reply.",
+    "exportFormatReaderHint": "Export the current reader view, organized by turn.",
     "exportReaderNotice": "CC Switch format doesn't expand tool arguments or output, and omits system messages and model labels; tool steps keep their summary only.",
     "exportContentHeading": "Content",
     "exportOptionsReset": "Reset to defaults",
@@ -1420,7 +1424,8 @@
       "agy": "Antigravity CLI directory",
       "codebuddy": "CodeBuddy directory",
       "copilot": "GitHub Copilot CLI directory",
-      "omp": "Oh My Pi directory"
+      "omp": "Oh My Pi directory",
+      "stepcode": "Step Code directory"
     },
     "autoUpdatePrompt": {
       "title": "Automatic Update Checks",

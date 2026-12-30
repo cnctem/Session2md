@@ -13,6 +13,7 @@ import {
   vi,
 } from "vitest";
 
+import { fixtures } from "./sessions/reader/helpers";
 import zh from "@/i18n/locales/zh.json";
 import { SessionManagerPage } from "@/components/sessions/SessionManagerPage";
 import { sessionsApi } from "@/lib/api";
@@ -111,7 +112,9 @@ const CODEX_MESSAGES: SessionMessage[] = [
   },
 ];
 
-const renderPage = (props: { initialSelectedKey?: string | null } = {}) => {
+const renderPage = (
+  props: React.ComponentProps<typeof SessionManagerPage> = {},
+) => {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
@@ -225,6 +228,34 @@ describe("SessionManagerPage", () => {
     expect(markdown).toBe(
       "## User\n\nhello from the session\n\n" + "## Assistant\n\nhello back\n",
     );
+  });
+
+  it("applies the active view to reader exports from the format dialog", async () => {
+    const user = userEvent.setup();
+    vi.mocked(sessionsApi.streamMessages).mockImplementation(
+      async (_id, _source, onChunk) => {
+        const messages = fixtures.claude;
+        onChunk({
+          type: "header",
+          total: messages.length,
+          turns: [],
+          cached: false,
+          parseMs: 0,
+        });
+        onChunk({ type: "messages", start: 0, messages });
+        onChunk({ type: "done", payloadBytes: 128 });
+      },
+    );
+    renderPage({ filter: "conversation" });
+    await screen.findAllByText(/cargo build 一直报 tokio_util 找不到/);
+    await user.click(screen.getByRole("button", { name: /Markdown/ }));
+    await user.click(await screen.findByRole("button", { name: "导出" }));
+    await waitFor(() =>
+      expect(sessionsApi.exportMarkdown).toHaveBeenCalledTimes(1),
+    );
+    const markdown = vi.mocked(sessionsApi.exportMarkdown).mock.calls[0][1];
+    expect(markdown).toContain("cargo build 一直报 tokio_util 找不到");
+    expect(markdown).not.toContain("Update(Cargo.toml)");
   });
 
   it("opens the most recent session when nothing is selected", async () => {

@@ -21,7 +21,7 @@ pub use model::SessionMessage;
 use providers::{
     agy, claude, cline, codebuddy, codex, continue_session, copilot, crush, cursor, deveco, dsh,
     gemini, goose, grokbuild, hermes, kilocode, kimi, mcode, mimocode, omp, openclaw, opencode, pi,
-    qoder, qwen, reasonix, teleagent, workbuddy, zcode, zed,
+    qoder, qwen, reasonix, stepcode, teleagent, workbuddy, zcode, zed,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -150,7 +150,7 @@ fn scan_sessions_selected(
 ) -> SessionScan {
     use providers::utils::ScanStatus;
     type Scanner = fn(&mut ScanStatus) -> Vec<SessionMeta>;
-    let scanners: [(&str, Scanner); 30] = [
+    let scanners: [(&str, Scanner); 31] = [
         ("codex", codex::scan_sessions_with_status),
         ("claude", claude::scan_sessions_with_status),
         ("opencode", opencode::scan_sessions_with_status),
@@ -160,6 +160,7 @@ fn scan_sessions_selected(
         ("grokbuild", grokbuild::scan_sessions_with_status),
         ("pi", pi::scan_sessions_with_status),
         ("omp", omp::scan_sessions_with_status),
+        ("stepcode", stepcode::scan_sessions_with_status),
         ("mcode", mcode::scan_sessions_with_status),
         ("copilot", copilot::scan_sessions_with_status),
         // 国际版和国内版的会话都归在 qoder 下
@@ -242,6 +243,7 @@ fn provider_can_delete(provider_id: &str, source_path: Option<&str>) -> bool {
         "cline" | "continue" | "crush" | "cursor" | "goose" | "kilocode" | "qwen" | "reasonix"
         | "teleagent" | "zed" => false,
         "agy" => source_path.is_some_and(is_agy_cli_source),
+        "openclaw" => !source_path.is_some_and(openclaw::is_sqlite_source),
         _ => true,
     }
 }
@@ -266,6 +268,9 @@ pub fn load_messages(provider_id: &str, source_path: &str) -> Result<Vec<Session
     }
     if provider_id == "hermes" && source_path.starts_with("sqlite:") {
         return hermes::load_messages_sqlite(source_path);
+    }
+    if provider_id == "openclaw" && openclaw::is_sqlite_source(source_path) {
+        return openclaw::load_messages_sqlite(source_path);
     }
     // ZCode 的会话源形如 `zcode:<sessionId>`，读的是自己的 SQLite
     if provider_id == "zcode" {
@@ -307,6 +312,7 @@ pub fn load_messages(provider_id: &str, source_path: &str) -> Result<Vec<Session
         "pi" => pi::load_messages(path),
         "kimi" => kimi::load_messages(path),
         "omp" => omp::load_messages(path),
+        "stepcode" => stepcode::load_messages(path),
         "copilot" => copilot::load_messages(path),
         "codebuddy" => codebuddy::load_messages(path),
         "dsh" => dsh::load_messages(path),
@@ -352,6 +358,10 @@ pub fn delete_session(
     session_id: &str,
     source_path: &str,
 ) -> Result<bool, String> {
+    // The provider may have been hidden since the confirmation dialog opened.
+    if hidden_provider_ids().contains(provider_id) {
+        return Err(format!("Session provider is hidden: {provider_id}"));
+    }
     let deleted = delete_session_source(provider_id, session_id, source_path)?;
     if deleted {
         cache::global().remove(provider_id, source_path);
@@ -401,6 +411,11 @@ fn delete_session_source(
             "Delete this session in ZCode so its history and usage records stay consistent".into(),
         );
     }
+    if provider_id == "openclaw" && openclaw::is_sqlite_source(source_path) {
+        return Err(
+            "Delete this session in OpenClaw so its database and archives stay consistent".into(),
+        );
+    }
     // SQLite sessions bypass the file-based deletion path
     if provider_id == "opencode" && source_path.starts_with("sqlite:") {
         return opencode::delete_session_sqlite(session_id, source_path);
@@ -448,6 +463,7 @@ fn delete_session_with_roots(
         "hermes" => hermes::delete_session(&validated_root, &validated_source, session_id),
         "pi" => pi::delete_session(&validated_root, &validated_source, session_id),
         "omp" => omp::delete_session(&validated_root, &validated_source, session_id),
+        "stepcode" => stepcode::delete_session(&validated_root, &validated_source, session_id),
         "kimi" => kimi::delete_session(&validated_root, &validated_source, session_id),
         "agy" => agy::delete_session(&validated_root, &validated_source, session_id),
         "dsh" => dsh::delete_session(&validated_root, &validated_source, session_id),
@@ -471,6 +487,7 @@ fn provider_roots(provider_id: &str) -> Result<Vec<PathBuf>, String> {
         "workbuddy" => workbuddy::session_roots(),
         "agy" => agy::session_roots(),
         "omp" => omp::session_roots(),
+        "stepcode" => stepcode::session_roots(),
         "copilot" => copilot::session_roots(),
         "qoder" => qoder::session_roots(),
         "cline" => cline::session_roots(),
@@ -592,6 +609,21 @@ mod tests {
         let scan = scan_sessions_selected(&hidden, Some(&only));
         assert!(scan.sessions.is_empty());
         assert!(scan.complete_providers.is_empty());
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn hidden_provider_rejects_stale_delete_requests() {
+        let home = crate::test_support::TestHome::new();
+        let dir = home.path().join(".config/session2md");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("settings.json"),
+            r#"{"hiddenProviders":["stepcode"]}"#,
+        )
+        .unwrap();
+        let error = delete_session("stepcode", "s1", "missing.jsonl").unwrap_err();
+        assert!(error.contains("hidden"), "{error}");
     }
 
     fn write_codex_session(path: &Path, session_id: &str) {

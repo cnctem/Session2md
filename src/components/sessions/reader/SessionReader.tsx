@@ -414,9 +414,19 @@ export function SessionReader({
       projectDir: session.projectDir ?? undefined,
       t: rt,
       formatCost: moneyCompact,
+      filter,
       includeThinking,
     }),
-    [appName, includeThinking, moneyCompact, rt, session.projectDir, style, t],
+    [
+      appName,
+      filter,
+      includeThinking,
+      moneyCompact,
+      rt,
+      session.projectDir,
+      style,
+      t,
+    ],
   );
 
   const copyTurn = useCallback(
@@ -776,7 +786,7 @@ export function SessionReader({
           onExportMarkdown={exportMarkdownFile}
           includeThinking={includeThinking}
           onIncludeThinkingChange={setIncludeThinking}
-          canCopyMarkdown={!failed && turns.length > 0}
+          canCopyMarkdown={!failed && rows.length > 0}
           onCopy={onCopy}
           onCopyMarkdown={copyMarkdown}
           onReload={onReload}

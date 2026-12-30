@@ -18,6 +18,7 @@ Session2md discovers sessions from these local tools:
 - OpenClaw
 - Hermes
 - Pi
+- Step Code
 - MiniMax Code
 - DeepSeek Harness
 - Kimi Code

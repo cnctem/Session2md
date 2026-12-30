@@ -92,7 +92,7 @@ struct PersistedEntry {
 }
 
 /// 缓存格式版本；`SessionMeta` 字段或解析规则变化时递增，旧快照直接丢弃。
-const CACHE_VERSION: u32 = 1;
+const CACHE_VERSION: u32 = 2; // Re-evaluate cached DSH subagent metadata.
 
 fn modified_ns(time: Option<SystemTime>) -> Option<u64> {
     time?
