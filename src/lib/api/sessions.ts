@@ -11,6 +11,11 @@ import type {
   TranscriptChunk,
 } from "@/types";
 
+export interface SessionExportDirectory {
+  id: number;
+  path: string;
+}
+
 export interface DeleteSessionOptions {
   providerId: string;
   sessionId: string;
@@ -148,6 +153,25 @@ export const sessionsApi = {
     content: string,
   ): Promise<string | null> {
     return await invoke("export_session_markdown", { defaultName, content });
+  },
+
+  async beginExport(
+    defaultName: string,
+    title: string,
+  ): Promise<SessionExportDirectory | null> {
+    return invoke("begin_session_export", { defaultName, title });
+  },
+
+  async writeExport(
+    id: number,
+    fileName: string,
+    content: string,
+  ): Promise<void> {
+    return invoke("write_session_export", { id, fileName, content });
+  },
+
+  async finishExport(id: number): Promise<void> {
+    return invoke("finish_session_export", { id });
   },
 
   async delete(options: DeleteSessionOptions): Promise<boolean> {

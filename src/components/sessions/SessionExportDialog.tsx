@@ -16,6 +16,12 @@ import {
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import type { SessionMeta } from "@/types";
 import { extractErrorMessage } from "@/utils/errorUtils";
+import { batchFileName, filePrefixes, type FilePrefix } from "./batchExport";
+import {
+  BatchExportProgress,
+  useBatchExport,
+  type BatchExport,
+} from "./BatchExportProgress";
 
 export type SessionExportFormat = "session2md" | "reader";
 
@@ -29,6 +35,7 @@ export interface SessionExportOptions {
 
 interface StoredExportOptions extends SessionExportOptions {
   format: SessionExportFormat;
+  prefix: FilePrefix;
 }
 
 interface ContentOption {
@@ -87,6 +94,7 @@ const EXPORT_OPTIONS_STORAGE_KEY = "session2md.export.options";
 
 const DEFAULT_EXPORT_OPTIONS: StoredExportOptions = {
   format: "reader",
+  prefix: "number",
   includeThinking: false,
   includeToolInputs: false,
   includeToolOutputs: false,
@@ -103,6 +111,7 @@ const readStoredExportOptions = (): StoredExportOptions => {
     const parsed = JSON.parse(raw) as Partial<StoredExportOptions>;
     return {
       format: parsed.format === "session2md" ? "session2md" : "reader",
+      prefix: filePrefixes.find((value) => value === parsed.prefix) ?? "number",
       includeThinking: parsed.includeThinking === true,
       includeToolInputs: parsed.includeToolInputs === true,
       includeToolOutputs: parsed.includeToolOutputs === true,
@@ -130,6 +139,7 @@ interface SessionExportDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   session: SessionMeta | null;
+  batch?: BatchExport;
   onExport: (
     format: SessionExportFormat,
     options: SessionExportOptions,
@@ -140,6 +150,7 @@ export function SessionExportDialog({
   open,
   onOpenChange,
   session,
+  batch,
   onExport,
 }: SessionExportDialogProps) {
   const { t } = useTranslation();
@@ -147,6 +158,7 @@ export function SessionExportDialog({
     readStoredExportOptions,
   );
   const [exporting, setExporting] = useState(false);
+  const batchExport = useBatchExport(open);
 
   useEffect(() => {
     if (!open) return;
@@ -187,16 +199,16 @@ export function SessionExportDialog({
   };
 
   const runExport = async () => {
-    if (!session) return;
+    if (!session || exporting) return;
     setExporting(true);
     try {
-      await onExport(options.format, {
-        includeThinking: options.includeThinking,
-        includeToolInputs: options.includeToolInputs,
-        includeToolOutputs: options.includeToolOutputs,
-        includeSystem: options.includeSystem,
-        includeModel: options.includeModel,
-      });
+      const { format, prefix, ...content } = options;
+      if (batch) {
+        const close = await batchExport.run(batch, prefix, format, content);
+        if (!close) return;
+      } else {
+        await onExport(format, content);
+      }
       onOpenChange(false);
     } catch (error) {
       toast.error(
@@ -210,7 +222,26 @@ export function SessionExportDialog({
     }
   };
 
-  const sessionLabel = session?.title?.trim() || session?.sessionId || "";
+  if (batch && batchExport.progress) {
+    return (
+      <Dialog open={open} onOpenChange={handleOpenChange}>
+        <DialogContent className="max-w-lg">
+          <BatchExportProgress
+            progress={batchExport.progress}
+            onStop={batchExport.stop}
+            onClose={() => handleOpenChange(false)}
+            onRetry={() => void runExport()}
+            onOpenDirectory={batchExport.openDirectory}
+          />
+        </DialogContent>
+      </Dialog>
+    );
+  }
+  const sessionLabel = batch
+    ? t("sessionManager.batchExport.description", {
+        count: batch.sessions.length,
+      })
+    : session?.title?.trim() || session?.sessionId || "";
   const formatHint =
     options.format === "reader"
       ? t("sessionManager.exportFormatReaderHint", {
@@ -235,7 +266,9 @@ export function SessionExportDialog({
       >
         <DialogHeader>
           <DialogTitle>
-            {t("sessionManager.exportTitle", { defaultValue: "导出会话" })}
+            {batch
+              ? t("sessionManager.batchExport.title")
+              : t("sessionManager.exportTitle", { defaultValue: "导出会话" })}
           </DialogTitle>
           <DialogDescription
             className="line-clamp-2 [overflow-wrap:anywhere]"
@@ -246,6 +279,31 @@ export function SessionExportDialog({
         </DialogHeader>
 
         <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-6 py-5">
+          {batch && session && (
+            <div className="flex flex-col gap-1.5">
+              <span className="text-body font-medium text-fg-1">
+                {t("sessionManager.batchExport.prefix")}
+              </span>
+              <SegmentedControl<FilePrefix>
+                aria-label={t("sessionManager.batchExport.prefix")}
+                className="w-full"
+                value={options.prefix}
+                onValueChange={(value) => updateOption("prefix", value)}
+                items={filePrefixes.map((value) => ({
+                  value,
+                  label: t(`sessionManager.batchExport.${value}`),
+                }))}
+              />
+              <p aria-live="polite" className="truncate text-caption text-fg-2">
+                {batchFileName(
+                  session,
+                  options.prefix,
+                  0,
+                  batch.sessions.length,
+                )}
+              </p>
+            </div>
+          )}
           <div className="flex flex-col gap-1.5">
             <span className="text-body font-medium text-fg-1">
               {t("sessionManager.exportFormat", {

@@ -57,6 +57,7 @@ export const SessionItem = memo(function SessionItem({
         selectionMode ? onToggleChecked(session) : onSelect(session)
       }
       onKeyDown={(event) => {
+        if (event.target !== event.currentTarget) return;
         if (event.key === "Enter" || event.key === " ") {
           event.preventDefault();
           if (selectionMode) onToggleChecked(session);
@@ -79,6 +80,7 @@ export const SessionItem = memo(function SessionItem({
             onClick={stopPropagation}
           >
             <Checkbox
+              aria-label={title}
               checked={checked}
               onCheckedChange={() => onToggleChecked(session)}
             />
@@ -106,6 +108,7 @@ export const SessionItem = memo(function SessionItem({
                   onClick={stopPropagation}
                 >
                   <Checkbox
+                    aria-label={title}
                     checked={checked}
                     onCheckedChange={() => onToggleChecked(session)}
                   />

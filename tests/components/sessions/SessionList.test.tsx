@@ -102,6 +102,7 @@ function Harness({
         setSelectedKey(getSessionKey(session));
       }}
       onToggleChecked={() => undefined}
+      onSetChecked={() => undefined}
       loading={false}
       loadingLabel="加载中…"
       emptyLabel="没有匹配的会话"
@@ -125,6 +126,7 @@ const renderList = () =>
       searchMode="metadata"
       onSelect={() => undefined}
       onToggleChecked={() => undefined}
+      onSetChecked={() => undefined}
       loading={false}
       loadingLabel="加载中…"
       emptyLabel="没有匹配的会话"

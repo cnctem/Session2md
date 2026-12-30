@@ -10,6 +10,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { ChevronRight, Loader2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
+import { Checkbox, type CheckedState } from "@/components/ui/checkbox";
 import { cn } from "@/lib/utils";
 import type { SessionContentHit, SessionMeta } from "@/types";
 
@@ -40,6 +41,7 @@ interface SessionListProps {
   searchMode: "metadata" | "content";
   onSelect: (session: SessionMeta) => void;
   onToggleChecked: (session: SessionMeta) => void;
+  onSetChecked: (sessions: SessionMeta[], checked: boolean) => void;
   loading: boolean;
   loadingLabel: string;
   emptyLabel: string;
@@ -54,6 +56,18 @@ type SessionListRow =
       session: SessionMeta;
       hit?: SessionContentHit;
     };
+
+export function selectionState(
+  sessions: SessionMeta[],
+  checkedKeys: Set<string>,
+): CheckedState {
+  let count = 0;
+  for (const session of sessions) {
+    if (checkedKeys.has(getSessionKey(session))) count++;
+  }
+  if (!count) return false;
+  return count === sessions.length ? true : "indeterminate";
+}
 
 /** 分组标题固定高度，便于虚拟列表估算。 */
 const TIME_HEADER_HEIGHT = 36;
@@ -94,6 +108,7 @@ export const SessionList = memo(function SessionList({
   searchMode,
   onSelect,
   onToggleChecked,
+  onSetChecked,
   loading,
   loadingLabel,
   emptyLabel,
@@ -280,13 +295,26 @@ export const SessionList = memo(function SessionList({
             } else if (row.kind === "project") {
               content = (
                 <div className="flex h-9 items-center">
+                  {selectionMode && (
+                    <Checkbox
+                      className="ms-3 shrink-0"
+                      aria-label={t(
+                        "sessionManager.selectDirectoryGroupForBatch",
+                        { directory: row.group.label },
+                      )}
+                      checked={selectionState(row.group.sessions, checkedKeys)}
+                      onCheckedChange={(checked) =>
+                        onSetChecked(row.group.sessions, checked)
+                      }
+                    />
+                  )}
                   <button
                     type="button"
                     aria-expanded={row.open}
                     onClick={() =>
                       onToggleProjectGroup(row.group.key, !row.open)
                     }
-                    className="flex w-full items-center gap-1.5 rounded-control px-2 py-1.5 text-start transition-colors hover:bg-subtle focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                    className="flex min-w-0 flex-1 items-center gap-1.5 rounded-control px-2 py-1.5 text-start transition-colors hover:bg-subtle focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                     title={row.group.path ?? undefined}
                   >
                     <ChevronRight

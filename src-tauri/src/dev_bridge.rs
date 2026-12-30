@@ -480,6 +480,21 @@ fn dispatch(app: &AppHandle, cmd: &str, args: &Value) -> Result<Value, String> {
             arg(args, "defaultName")?,
             arg(args, "content")?,
         ))?),
+        "begin_session_export" => to_value(run(commands::begin_session_export(
+            app.clone(),
+            arg(args, "defaultName")?,
+            arg(args, "title")?,
+        ))?),
+        "write_session_export" => to_value(run(commands::write_session_export(
+            app.clone(),
+            arg(args, "id")?,
+            arg(args, "fileName")?,
+            arg(args, "content")?,
+        ))?),
+        "finish_session_export" => to_value(commands::finish_session_export(
+            app.clone(),
+            arg(args, "id")?,
+        )?),
         "open_external_url" => to_value(run(commands::open_external_url(
             app.clone(),
             arg(args, "url")?,

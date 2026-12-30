@@ -13,6 +13,7 @@ import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   CheckSquare,
+  Download,
   FolderOpen,
   Loader2,
   RefreshCw,
@@ -23,6 +24,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
+import { Checkbox } from "@/components/ui/checkbox";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -57,11 +59,15 @@ import { useCompactLayout } from "@/hooks/useCompactLayout";
 import { cn } from "@/lib/utils";
 import type { SessionContentHit, SessionMeta } from "@/types";
 
-import { SessionList } from "./SessionList";
+import { SessionList, selectionState } from "./SessionList";
 import { SessionProviderIcon } from "./SessionProviderIcon";
 import type { ReaderFilter } from "./reader/turns";
 import { useReaderT } from "./reader/i18n";
-import { SessionExportDialog } from "./SessionExportDialog";
+import {
+  SessionExportDialog,
+  type SessionExportFormat,
+  type SessionExportOptions,
+} from "./SessionExportDialog";
 import { buildSession2mdMarkdown } from "./session2mdMarkdown";
 import {
   SESSION_APP_IDS,
@@ -72,6 +78,7 @@ import {
   getSessionKey,
   groupSessionsByProject,
   groupSessionsByTime,
+  sortSessionsByTime,
 } from "./utils";
 
 const SessionReader = lazy(() =>
@@ -186,7 +193,10 @@ export function SessionManagerPage({
     null,
   );
   const [deleting, setDeleting] = useState(false);
-  const [exportOpen, setExportOpen] = useState(false);
+  const [exportRequest, setExportRequest] = useState<{
+    sessions: SessionMeta[];
+    fromSelection: boolean;
+  } | null>(null);
   const indexSyncStarted = useRef(false);
 
   useEffect(() => {
@@ -445,6 +455,20 @@ export function SessionManagerPage({
     });
   }, []);
 
+  const setGroupChecked = useCallback(
+    (items: SessionMeta[], checked: boolean) => {
+      setCheckedKeys((current) => {
+        const next = new Set(current);
+        for (const item of items) {
+          if (checked) next.add(getSessionKey(item));
+          else next.delete(getSessionKey(item));
+        }
+        return next;
+      });
+    },
+    [],
+  );
+
   const selectSession = useCallback((session: SessionMeta) => {
     setSelectedKey(getSessionKey(session));
   }, []);
@@ -527,16 +551,19 @@ export function SessionManagerPage({
 
   const buildExport = useCallback(
     async (
-      format: "session2md" | "reader",
-      options: {
-        includeThinking: boolean;
-        includeToolInputs: boolean;
-        includeToolOutputs: boolean;
-        includeSystem: boolean;
-        includeModel: boolean;
-      },
+      session: SessionMeta,
+      format: SessionExportFormat,
+      options: SessionExportOptions,
+      signal?: AbortSignal,
     ) => {
-      if (!selected) return "";
+      const messages = exportRequest?.fromSelection
+        ? await sessionsApi.getMessages(
+            session.providerId,
+            session.sourcePath ?? "",
+          )
+        : transcript.messages;
+      if (signal?.aborted || (exportRequest?.fromSelection && !messages.length))
+        return "";
       if (format === "reader") {
         const [
           { buildTurns },
@@ -547,24 +574,24 @@ export function SessionManagerPage({
           import("./reader/exportMarkdown"),
           import("./reader/agentStyles"),
         ]);
-        const style = getAgentReaderStyle(selected.providerId);
-        const turns = buildTurns(transcript.messages, { style });
-        return transcriptToMarkdown(formatSessionTitle(selected), turns, {
+        const style = getAgentReaderStyle(session.providerId);
+        const turns = buildTurns(messages, { style });
+        return transcriptToMarkdown(formatSessionTitle(session), turns, {
           style,
           filter,
-          appName: getProviderLabel(selected.providerId, t),
+          appName: getProviderLabel(session.providerId, t),
           youLabel: t("sessionManager.you", { defaultValue: "你" }),
-          projectDir: selected.projectDir ?? undefined,
+          projectDir: session.projectDir ?? undefined,
           t: rt,
           formatCost: (usd) => `$${usd.toFixed(2)}`,
           includeThinking: options.includeThinking,
         });
       }
-      return buildSession2mdMarkdown(transcript.messages, options, (ref) =>
-        readBlockText(selected.providerId, selected.sourcePath, ref),
+      return buildSession2mdMarkdown(messages, options, (ref) =>
+        readBlockText(session.providerId, session.sourcePath, ref, signal),
       );
     },
-    [filter, rt, selected, t, transcript.messages],
+    [exportRequest, filter, rt, t, transcript.messages],
   );
 
   const loadingLabel = t("sessionManager.loadingSessions");
@@ -582,6 +609,27 @@ export function SessionManagerPage({
     () => sessions.filter((session) => checkedKeys.has(getSessionKey(session))),
     [checkedKeys, sessions],
   );
+  const startSelectionExport = () => {
+    // 先按列表顺序（包括折叠组）编号，再追加筛选前已勾选的其他会话。
+    const remaining = new Map(
+      checkedSessions.map((session) => [getSessionKey(session), session]),
+    );
+    const ordered: SessionMeta[] = [];
+    for (const group of groups) {
+      for (const session of group.sessions) {
+        if (remaining.delete(getSessionKey(session))) ordered.push(session);
+      }
+    }
+    setExportRequest({
+      sessions: [...ordered, ...sortSessionsByTime([...remaining.values()])],
+      fromSelection: true,
+    });
+  };
+  const updateExportSelection = (remaining: SessionMeta[]) => {
+    setCheckedKeys(new Set(remaining.map(getSessionKey)));
+    setSelectionMode(remaining.length > 0);
+  };
+  const exportSession = exportRequest?.sessions[0] ?? null;
   const deletable = selected ? canDeleteSession(selected) : false;
   const dshDelete = (deleteTargets ?? []).some(
     (target) => target.providerId === "dsh",
@@ -772,6 +820,21 @@ export function SessionManagerPage({
           )}
         </div>
 
+        {selectionMode && (
+          <label className="flex h-9 shrink-0 items-center gap-2 border-b border-border px-5 text-caption text-fg-2">
+            <Checkbox
+              checked={selectionState(visibleSessions, checkedKeys)}
+              disabled={!visibleSessions.length || searchingContent}
+              onCheckedChange={(checked) =>
+                setGroupChecked(visibleSessions, checked)
+              }
+            />
+            {t("sessionManager.selectAllFiltered")}
+            <span aria-hidden="true" className="text-fg-3 tabular-nums">
+              {visibleSessions.length}
+            </span>
+          </label>
+        )}
         <SessionList
           groups={groups}
           groupMode={groupMode}
@@ -786,6 +849,7 @@ export function SessionManagerPage({
           searchMode={searchMode}
           onSelect={selectSession}
           onToggleChecked={toggleSessionChecked}
+          onSetChecked={setGroupChecked}
           loading={sessionsQuery.isLoading}
           loadingLabel={loadingLabel}
           emptyLabel={t("sessionManager.empty", {
@@ -793,18 +857,32 @@ export function SessionManagerPage({
           })}
         />
         {selectionMode && (
-          <div className="flex shrink-0 items-center gap-2 border-t border-border p-2">
+          <div className="flex shrink-0 flex-wrap items-center gap-1 border-t border-border p-2">
             <span className="text-caption text-fg-2">
               {t("sessionManager.selectedCount", {
                 defaultValue: "已选 {{count}} 个",
-                count: checkedKeys.size,
+                count: checkedSessions.length,
               })}
             </span>
             <Button
-              variant="destructive"
+              variant="ghost"
               size="sm"
-              className="ms-auto"
-              disabled={checkedKeys.size === 0 || deleting}
+              className="ms-auto gap-1 px-2 text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300"
+              disabled={!checkedSessions.length || deleting}
+              onClick={startSelectionExport}
+            >
+              <Download className="size-3.5" />
+              {t("sessionManager.export")}
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="gap-1 px-2 text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
+              disabled={
+                !checkedSessions.length ||
+                deleting ||
+                !checkedSessions.every(canDeleteSession)
+              }
               onClick={() =>
                 setDeleteTargets(
                   checkedSessions.map((session) => ({
@@ -864,7 +942,9 @@ export function SessionManagerPage({
                   },
                 ]);
               }}
-              onExportMarkdown={() => setExportOpen(true)}
+              onExportMarkdown={() =>
+                setExportRequest({ sessions: [selected], fromSelection: false })
+              }
             />
           </Suspense>
         ) : (
@@ -880,21 +960,33 @@ export function SessionManagerPage({
       </main>
 
       <SessionExportDialog
-        open={exportOpen}
-        onOpenChange={setExportOpen}
-        session={selected}
+        open={!!exportRequest}
+        onOpenChange={(open) => {
+          if (!open) setExportRequest(null);
+        }}
+        session={exportSession}
+        batch={
+          exportRequest && exportRequest.sessions.length > 1
+            ? {
+                sessions: exportRequest.sessions,
+                buildMarkdown: buildExport,
+                onRemaining: updateExportSelection,
+              }
+            : undefined
+        }
         onExport={async (format, options) => {
-          if (!selected) return;
-          const markdown = await buildExport(format, options);
+          if (!exportSession) return;
+          const markdown = await buildExport(exportSession, format, options);
           if (!markdown) {
             toast.error(t("sessionManager.exportEmpty"));
             return;
           }
           const saved = await sessionsApi.exportMarkdown(
-            getSessionMarkdownFileName(selected),
+            getSessionMarkdownFileName(exportSession),
             markdown,
           );
           if (saved) {
+            if (exportRequest?.fromSelection) updateExportSelection([]);
             toast.success(
               t("sessionManager.exported", {
                 defaultValue: "已导出到 {{path}}",
@@ -964,12 +1056,14 @@ async function readBlockText(
   providerId: string,
   sourcePath: string | null | undefined,
   ref: Parameters<typeof sessionsApi.getBlockContent>[2],
+  signal?: AbortSignal,
 ): Promise<string | undefined> {
   if (!sourcePath) return undefined;
   try {
     let offset: number | undefined;
     let text = "";
     for (let page = 0; page < 8; page += 1) {
+      if (signal?.aborted) return undefined;
       const content = await sessionsApi.getBlockContent(
         providerId,
         sourcePath,

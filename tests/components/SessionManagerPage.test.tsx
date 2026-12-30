@@ -484,6 +484,155 @@ describe("SessionManagerPage", () => {
     expect(providerIds).not.toContain("codex");
   });
 
+  const selectForExport = async (sessions: SessionMeta[]) => {
+    const user = userEvent.setup();
+    vi.mocked(sessionsApi.list).mockResolvedValue(sessions);
+    vi.spyOn(sessionsApi, "getMessages").mockImplementation(async (provider) =>
+      provider === "codex" ? CODEX_MESSAGES : MESSAGES,
+    );
+    vi.spyOn(sessionsApi, "beginExport").mockResolvedValue({
+      id: 42,
+      path: "/tmp/test-export",
+    });
+    vi.spyOn(sessionsApi, "writeExport").mockResolvedValue(undefined);
+    vi.spyOn(sessionsApi, "finishExport").mockResolvedValue(undefined);
+    renderPage();
+    await screen.findByText("Runtime contract");
+    await user.click(screen.getByRole("button", { name: "选择会话" }));
+    return user;
+  };
+
+  it("exports the only checked session in the single-file dialog even when another is open", async () => {
+    const user = await selectForExport([
+      SESSION,
+      { ...CODEX_SESSION, canDelete: false },
+    ]);
+    await user.click(screen.getByText("Codex contract"));
+    await user.click(screen.getByRole("button", { name: "导出" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    expect(dialog.getByText("导出会话")).toBeInTheDocument();
+    expect(dialog.queryByText("文件名前缀")).not.toBeInTheDocument();
+    await user.click(dialog.getByRole("button", { name: "导出" }));
+    await waitFor(() =>
+      expect(sessionsApi.exportMarkdown).toHaveBeenCalledWith(
+        "Codex contract.md",
+        expect.stringContaining("codex answer"),
+      ),
+    );
+    expect(sessionsApi.beginExport).not.toHaveBeenCalled();
+  });
+
+  it("selects folded projects and filtered results independently, preserving checks on cancel", async () => {
+    const user = await selectForExport([
+      SESSION,
+      CODEX_SESSION,
+      OTHER_PROJECT_SESSION,
+    ]);
+    await switchGroupMode(user, "按项目");
+    const project = screen.getByRole("checkbox", {
+      name: "选择 project 目录分组内会话",
+    });
+    const all = screen.getByRole("checkbox", { name: "全选当前" });
+    await user.click(project);
+    expect(all).toBePartiallyChecked();
+    await user.click(all);
+    expect(screen.getByText("已选 3 个")).toBeInTheDocument();
+    const search = screen.getByRole("textbox", { name: "搜索会话" });
+    await user.type(search, "Codex");
+    await user.click(all);
+    await user.clear(search);
+    expect(
+      screen.getByRole("checkbox", { name: "选择 project 目录分组内会话" }),
+    ).toBePartiallyChecked();
+    expect(screen.getByText("已选 2 个")).toBeInTheDocument();
+    vi.mocked(sessionsApi.beginExport).mockResolvedValueOnce(null);
+    await user.click(screen.getByRole("button", { name: "导出" }));
+    await user.click(
+      within(screen.getByRole("dialog")).getByRole("button", { name: "导出" }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
+    expect(screen.getByText("已选 2 个")).toBeInTheDocument();
+    expect(sessionsApi.getMessages).not.toHaveBeenCalled();
+    expect(sessionsApi.writeExport).not.toHaveBeenCalled();
+  });
+
+  it("previews the prefix and retries just the failed file in the same directory with its original number", async () => {
+    const user = await selectForExport([
+      SESSION,
+      { ...CODEX_SESSION, canDelete: false, lastActiveAt: 1_710_000_000_000 },
+      OTHER_PROJECT_SESSION,
+    ]);
+    const write = vi.mocked(sessionsApi.writeExport);
+    write
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error("test failure"));
+    await user.click(screen.getByRole("checkbox", { name: "全选当前" }));
+    await user.click(screen.getByRole("button", { name: "导出" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    expect(dialog.getByText("1 Codex contract.md")).toBeInTheDocument();
+    await user.click(dialog.getByRole("button", { name: "无" }));
+    expect(dialog.getByText("Codex contract.md")).toBeInTheDocument();
+    await user.click(dialog.getByRole("button", { name: "序号" }));
+    await user.click(
+      dialog.getByRole("button", { name: "Session2md（扁平对话）" }),
+    );
+    await user.click(dialog.getByRole("button", { name: "导出" }));
+    await screen.findByText("test failure");
+    expect(write.mock.calls.map((call) => call[1])).toEqual([
+      "1 Codex contract.md",
+      "2 Runtime contract.md",
+      "3 Other project session.md",
+    ]);
+    expect(write.mock.calls[0][2]).toContain("## User\n\ncodex question");
+    await user.click(screen.getByRole("button", { name: "重试失败项" }));
+    await waitFor(() =>
+      expect(sessionsApi.finishExport).toHaveBeenCalledWith(42),
+    );
+    expect(sessionsApi.beginExport).toHaveBeenCalledTimes(1);
+    expect(write).toHaveBeenCalledTimes(4);
+    expect(write).toHaveBeenLastCalledWith(
+      42,
+      "2 Runtime contract.md",
+      expect.stringContaining("hello back"),
+    );
+    expect(screen.queryByText("全选当前")).not.toBeInTheDocument();
+  });
+
+  it("keeps completed files when stopped during a read and resumes with the pending item", async () => {
+    const user = await selectForExport([SESSION, CODEX_SESSION]);
+    let finishRead!: (messages: SessionMessage[]) => void;
+    vi.mocked(sessionsApi.getMessages)
+      .mockResolvedValueOnce(MESSAGES)
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finishRead = resolve;
+          }),
+      );
+    await user.click(screen.getByRole("checkbox", { name: "全选当前" }));
+    await user.click(screen.getByRole("button", { name: "导出" }));
+    await user.click(
+      within(screen.getByRole("dialog")).getByRole("button", { name: "导出" }),
+    );
+    await screen.findByText(/2 \/ 2 ·/);
+    await user.click(screen.getByRole("button", { name: "停止导出" }));
+    finishRead(CODEX_MESSAGES);
+    await screen.findByText("已停止导出");
+    expect(sessionsApi.writeExport).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole("button", { name: "继续导出" }));
+    await waitFor(() =>
+      expect(sessionsApi.finishExport).toHaveBeenCalledWith(42),
+    );
+    expect(sessionsApi.writeExport).toHaveBeenCalledTimes(2);
+    expect(sessionsApi.writeExport).toHaveBeenLastCalledWith(
+      42,
+      "2 Codex contract.md",
+      expect.stringContaining("codex answer"),
+    );
+  });
+
   it("removes deleted sessions from the list immediately", async () => {
     const listSpy = vi.mocked(sessionsApi.list);
     listSpy.mockResolvedValueOnce([SESSION, CODEX_SESSION]);
